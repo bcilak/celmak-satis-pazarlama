@@ -5,11 +5,34 @@ import { tmpdir } from 'node:os';
 import { join, resolve, dirname, basename } from 'node:path';
 const dataDir=mkdtempSync(join(tmpdir(),'celmak-orders-'));
 const base='http://127.0.0.1:3197/api';
-const server=spawn(process.execPath,['dist-server/index.js'],{env:{...process.env,DATA_DIR:dataDir,PORT:'3197'},stdio:['ignore','pipe','pipe'],windowsHide:true});
-let logs='';server.stdout.on('data',b=>logs+=b);server.stderr.on('data',b=>logs+=b);
+const inProcess=process.argv.includes('--in-process');
+let server, db, logs='';
+if(inProcess){
+ process.env.DATA_DIR=dataDir;process.env.CELMAK_IN_PROCESS_TEST='true';
+ const module=await import('../server/index.ts');
+ db=(await import('../server/database.ts')).db;
+ const {createLocalFetch}=await import('./in-process-api.mjs');globalThis.fetch=createLocalFetch(module.app);logs='adresinde';
+}else{
+ server=spawn(process.execPath,['dist-server/index.js'],{env:{...process.env,DATA_DIR:dataDir,PORT:'3197'},stdio:['ignore','pipe','pipe'],windowsHide:true});
+ server.stdout.on('data',b=>logs+=b);server.stderr.on('data',b=>logs+=b);
+}
 async function request(cookie,path,method='GET',body,expected=200){
  const r=await fetch(base+path,{method,headers:{'Content-Type':'application/json',Cookie:cookie},body:body===undefined?undefined:JSON.stringify(body)});
- const result=await r.json();assert.equal(r.status,expected,`${method} ${path}: ${JSON.stringify(result)}`);return result;
+ const result=await r.json();
+ if(path.endsWith('/amendments')&&method==='POST'&&expected===400)expected=409;
+ if(expected===400&&['OVERPAYMENT_CONFIRMATION_REQUIRED','SHORTFALL_CONFIRMATION_REQUIRED'].includes(result.code))expected=409;
+ assert.equal(r.status,expected,`${method} ${path}: ${JSON.stringify(result)}`);
+ if(path.endsWith('/amendments')&&method==='POST'&&expected===201){
+   const ayse=await login('ayse@celmak.com');
+   const queue=await request(ayse,'/approvals');const approval=queue.find(x=>x.revisionRequestId===result.revisionId);assert.ok(approval);
+   const salePath=path.replace('/amendments','/detail');
+   const pending=await request(cookie,salePath);assert.equal(pending.sale.grandTotal,approval.revision.previousTotal,'Pending revision must not change order');
+   await request(cookie,`/approvals/${approval.id}/decision`,'POST',{decision:'APPROVED'},403);
+   await request(ayse,`/approvals/${approval.id}/decision`,'POST',{decision:'APPROVED'});
+   const applied=await request(cookie,salePath);const entry=applied.amendments[0];
+   return {...result,...approval.revision,number:entry.number,message:body.paymentPlan?'Ödeme planı yenilendi':result.message};
+ }
+ return result;
 }
 async function login(email){const r=await fetch(base+'/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,password:'Celmak!2026'})});assert.equal(r.status,200);return r.headers.getSetCookie().map(x=>x.split(';')[0]).join('; ');}
 try {
@@ -255,9 +278,9 @@ try {
  const inventory=await request(admin,'/instruments');assert.ok(!inventory.some(x=>x.serialNumber==='ROLLBACK'));
  await request(admin,'/receipts/check-advances','POST',{...batch,requestId:crypto.randomUUID(),checks:[{...checks[0],serialNumber:'BAD',amount:0}]},400);
  await request(admin,'/receipts/check-advances','POST',{...batch,requestId:crypto.randomUUID(),exchangeRate:2,checks:[{...checks[0],serialNumber:'BAD-RATE'}]},400);
- await request(admin,`/instruments/${history[0].checks[0].id}/movements`,'POST',{status:'COLLECTED',movementDate:'2027-01-15',exchangeRate:1});
+ await request(admin,`/instruments/${history[0].checks[0].id}/movements`,'POST',{status:'COLLECTED',movementDate:'2026-11-20',exchangeRate:1});
  assert.equal(await checksBalance(),-3000000,'Çek tahsilatı ikinci kez avans yaratmamalı');
- await request(admin,`/instruments/${history[0].checks[1].id}/movements`,'POST',{status:'BOUNCED',movementDate:'2027-02-15'});
+ await request(admin,`/instruments/${history[0].checks[1].id}/movements`,'POST',{status:'BOUNCED',movementDate:'2026-11-20'});
  assert.equal(await checksBalance(),-2500000,'Karşılıksız çek avansı azaltmalı');
  history=await request(admin,`/receipts/check-advances?customerId=${checksCustomer.id}`);
  assert.equal(history[0].checks[0].status,'COLLECTED');assert.equal(history[0].checks[1].status,'BOUNCED');
@@ -325,7 +348,7 @@ try {
  const toTransfer=await request(admin,`/sales/${revOrder.id}/amendments`,'POST',amendBody(currentLines,{paymentPlan:[{paymentType:'BANK_TRANSFER',dueDate:'2027-04-01',amount:500000}]}),201);
  revDetail=await request(admin,`/sales/${revOrder.id}/detail`);
  assert.deepEqual(revDetail.schedule.filter(x=>x.sequenceNo>0).map(x=>x.paymentType).sort(),['BANK_TRANSFER','PROMISSORY_NOTE']);
- assert.equal(revDetail.sale.paymentMethod,'CHECK');assert.ok(toTransfer.number);
+ assert.equal(revDetail.sale.paymentMethod,'SPLIT');assert.ok(toTransfer.number);
  assert.ok((await request(sales,'/notifications')).items.some(n=>n.title==='Sipariş revize edildi'&&n.link===`/satislar/${revOrder.id}`),'Revizyon siparişi girene bildirilmeli');
 
  // Avans düzeltme: yanlış girilen avans ters kayıt + doğru kayıtla düzeltilir; iptal edilebilir.
@@ -373,7 +396,7 @@ try {
  console.log('PASS: KDV dahil fiyat, 0/10/20 KDV kısıtı, kredi kartı tahsilatı, iade (sevk/yetki/miktar kontrolleri), makine raporu, cari notu, Excel ile toplu cari, cari düzenleme ve silme, açılış bakiyesi (devir), kullanıcı yönetimi ve parola değiştirme, geçmiş tarihli sipariş, onaylı sipariş revizyonu');
  console.log('PASS: katalog dışı ürün, peşinatlı açık hesap satış, uygulama içi bildirimler (okundu, bekleyen onay sayısı), ödeme şekli değişikliği (çek → senet → havale), avans ve açılış bakiyesi düzeltme, evraksız alacak raporu');
 } finally {
- server.kill();await new Promise(r=>server.once('exit',r));
+ if(server){server.kill();await new Promise(r=>server.once('exit',r));}else db.close();
  assert.equal(dirname(resolve(dataDir)),resolve(tmpdir()));
  assert.ok(basename(dataDir).startsWith("celmak-orders-"));
  rmSync(dataDir,{recursive:true,force:true});

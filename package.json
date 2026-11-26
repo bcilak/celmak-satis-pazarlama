@@ -10,8 +10,11 @@
     "dev": "concurrently -n api,web -c yellow,cyan \"tsx watch server/index.ts 3001\" \"vite\"",
     "build": "tsc -b && vite build && esbuild server/index.ts --bundle --platform=node --format=esm --packages=external --outfile=dist-server/index.js",
     "start": "node dist-server/index.js",
-    "lint": "eslint .",
-    "typecheck": "tsc -b --pretty false"
+    "lint": "eslint --config eslint.config.js src server vite.config.ts eslint.config.js",
+    "typecheck": "tsc -b --pretty false",
+    "test": "node tests/ui-utilities.mjs && node tests/order-workflows.mjs --in-process && node tests/today-features.mjs && node tests/production-bootstrap.mjs",
+    "verify": "npm run typecheck && npm run lint && npm test && npm run build",
+    "backup": "node scripts/backup.mjs"
   },
   "dependencies": {
     "@simplewebauthn/browser": "^13.3.0",

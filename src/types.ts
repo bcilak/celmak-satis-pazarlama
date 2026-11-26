@@ -1,3 +1,4 @@
+import type { RevisionPreview } from "./RevisionReview";
 export type Role = "ADMIN" | "SALES" | "ACCOUNTING" | "SHIPPING" | "AUDITOR";
 export type User = { id: number; name: string; role: Role; email: string; permissions?:string[]; mustChangePassword?: number | boolean };
 export type Customer = {
@@ -70,6 +71,11 @@ export type Sale = {
   createdBy: string;
 };
 export type Approval = {
+  shortfallAmount?: number;
+  shortfallPolicy?: string | null;
+  overpaymentAmount?: number;
+  revisionRequestId?: number | null;
+  revision?: RevisionPreview | null;
   id: number;
   status: string;
   reason?: string;
@@ -179,6 +185,7 @@ export const statusLabels: Record<string, string> = {
   DELIVERED: "Teslim edildi",
 };
 export const paymentMethodLabels: Record<string, string> = {
+  SPLIT: "Birden fazla ödeme yöntemi",
   CASH: "Peşin",
   TERM: "Açık hesap vadeli (havale / EFT)",
   CHECK: "Çek / senet",

@@ -23,6 +23,7 @@ RUN npm ci --omit=dev && npm cache clean --force
 
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/dist-server ./dist-server
+COPY --from=builder /app/scripts ./scripts
 
 # Kalıcı veri dizini; volume buraya bağlanır. node kullanıcısı yalnızca buraya
 # yazar (/app salt okunur çalışır), bu yüzden yalnızca /data chown'lanır.

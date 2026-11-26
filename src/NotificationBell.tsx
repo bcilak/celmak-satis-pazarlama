@@ -22,6 +22,7 @@ const since = (createdAt: string) => {
  */
 export function NotificationBell({ onPending }: { onPending: (count: number) => void }) {
   const [feed, setFeed] = useState<Feed | null>(null);
+  const [error,setError]=useState(false);
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
@@ -29,8 +30,8 @@ export function NotificationBell({ onPending }: { onPending: (count: number) => 
 
   const load = useCallback(() => {
     api<Feed>("/notifications")
-      .then((data) => { setFeed(data); onPending(data.pendingApprovals); })
-      .catch(() => { /* oturum düşmüşse uygulama zaten giriş ekranına döner */ });
+      .then((data) => { setFeed(data); setError(false); onPending(data.pendingApprovals); })
+      .catch(() => setError(true));
   }, [onPending]);
 
   useEffect(() => {
@@ -50,8 +51,7 @@ export function NotificationBell({ onPending }: { onPending: (count: number) => 
   }, [open]);
 
   const markRead = async (ids?: number[]) => {
-    await api("/notifications/read", { method: "POST", body: JSON.stringify(ids ? { ids } : {}) }).catch(() => undefined);
-    load();
+    try{await api("/notifications/read", { method: "POST", body: JSON.stringify(ids ? { ids } : {}) });load();}catch{setError(true);}
   };
   const openItem = (item: Item) => {
     setOpen(false);
@@ -77,13 +77,14 @@ export function NotificationBell({ onPending }: { onPending: (count: number) => 
               <b>{feed.pendingApprovals}</b> sipariş onayınızı bekliyor →
             </button>
           )}
+          {error&&<p className="error-box" role="alert">Bildirimler güncellenemedi. <button type="button" className="text-btn" onClick={load}>Yeniden dene</button></p>}
           <div className="bell-list">
             {feed?.items.length ? feed.items.map((item) => (
               <button type="button" key={item.id} className={item.readAt ? "" : "unread"} onClick={() => openItem(item)}>
                 <i aria-hidden="true" />
                 <span><b>{item.title}</b><small>{item.message}</small><em>{since(item.createdAt)}</em></span>
               </button>
-            )) : <p>Henüz bildirim yok.</p>}
+            )) : !error&&<p>Henüz bildirim yok.</p>}
           </div>
         </div>
       )}

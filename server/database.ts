@@ -170,7 +170,7 @@ export function migrate() {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       sale_id INTEGER NOT NULL REFERENCES sales(id),
       sequence_no INTEGER NOT NULL,
-      payment_type TEXT NOT NULL CHECK(payment_type IN ('CASH','BANK_TRANSFER','CHECK','PROMISSORY_NOTE')),
+      payment_type TEXT NOT NULL CHECK(payment_type IN ('CASH','CREDIT_CARD','BANK_TRANSFER','CHECK','PROMISSORY_NOTE')),
       due_date TEXT NOT NULL,
       amount REAL NOT NULL CHECK(amount > 0),
       paid_amount REAL NOT NULL DEFAULT 0 CHECK(paid_amount >= 0),
@@ -287,7 +287,7 @@ export function migrate() {
       customer_id INTEGER NOT NULL REFERENCES customers(id),
       sale_id INTEGER REFERENCES sales(id),
       payment_schedule_id INTEGER REFERENCES payment_schedules(id),
-      method TEXT NOT NULL CHECK(method IN ('CASH','BANK_TRANSFER','CHECK','PROMISSORY_NOTE','REFUND')),
+      method TEXT NOT NULL CHECK(method IN ('CASH','CREDIT_CARD','BANK_TRANSFER','CHECK','PROMISSORY_NOTE','REFUND')),
       receipt_date TEXT NOT NULL,
       amount REAL NOT NULL CHECK(amount>0),
       currency TEXT NOT NULL DEFAULT 'TRY',
@@ -420,6 +420,10 @@ export function migrate() {
   addColumn('products', 'catalog_source', 'TEXT')
   addColumn('sales', 'order_kind', "TEXT NOT NULL DEFAULT 'MACHINE'")
   addColumn('sales', 'advance_amount', 'REAL NOT NULL DEFAULT 0')
+  addColumn('sales', 'overpayment_amount', 'REAL NOT NULL DEFAULT 0')
+  addColumn('sales', 'overpayment_policy', 'TEXT')
+  addColumn('sales', 'shortfall_amount', 'REAL NOT NULL DEFAULT 0')
+  addColumn('sales', 'shortfall_policy', 'TEXT')
   addColumn('sales', 'currency', "TEXT NOT NULL DEFAULT 'TRY'")
   addColumn('sales', 'exchange_rate', 'REAL NOT NULL DEFAULT 1')
   addColumn('sales', 'exchange_rate_date', 'TEXT')
@@ -523,6 +527,70 @@ export function migrate() {
     line_net REAL NOT NULL,
     line_total REAL NOT NULL
   )`)
+  db.exec(`CREATE TABLE IF NOT EXISTS sale_revision_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sale_id INTEGER NOT NULL REFERENCES sales(id),
+    requested_by INTEGER NOT NULL REFERENCES users(id),
+    status TEXT NOT NULL DEFAULT 'PENDING' CHECK(status IN ('PENDING','APPROVED','REJECTED','REVISION_REQUESTED')),
+    payload_json TEXT NOT NULL,
+    preview_json TEXT NOT NULL,
+    base_snapshot TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    decided_at TEXT
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS one_pending_sale_revision ON sale_revision_requests(sale_id) WHERE status='PENDING';`)
+  addColumn('approvals', 'revision_request_id', 'INTEGER REFERENCES sale_revision_requests(id)')
+  // Informational list only: no customer balances, ledger, receipts or alerts are changed.
+  if (!db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='doubtful_receivables'").get()) {
+    transaction(() => {
+      db.exec(`CREATE TABLE doubtful_receivables (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        customer_name TEXT NOT NULL,
+        amount_cents INTEGER NOT NULL CHECK(amount_cents>=0),
+        note TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`)
+      const add=db.prepare('INSERT INTO doubtful_receivables(customer_name,amount_cents,note) VALUES (?,?,?)')
+      add.run('TRUVA TRAKTÖR YEDEK PARÇA SAN. TİC. LTD. ŞTİ.',31363500,'')
+      add.run('SERDAR TATAR TARIM MAKİNA SANAYİ VE TİCARET LTD ŞTİ',54678400,'')
+      add.run('ALİMAR MAKİNA SAN. TİC. AŞ.',3702250,'')
+      add.run('ALİMAR MAKİNA SAN. TİC. AŞ.',3908751,'2018 yılından kalan bakiye')
+    })
+  }
+  db.exec(`CREATE TABLE IF NOT EXISTS advance_balance_adjustments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    customer_id INTEGER NOT NULL REFERENCES customers(id),
+    previous_balance REAL NOT NULL,
+    target_balance REAL NOT NULL,
+    reason TEXT NOT NULL,
+    created_by INTEGER NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`)
+  db.exec(`CREATE TABLE IF NOT EXISTS mutation_requests (
+    request_key TEXT PRIMARY KEY,
+    actor_id INTEGER NOT NULL REFERENCES users(id),
+    payload_hash TEXT NOT NULL,
+    response_json TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`)
+  // Rebuild CHECK constraints without changing IDs or dependent foreign keys.
+  for (const table of ['payment_schedules', 'receipts']) {
+    const schema = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name=?").get(table) as { sql: string }
+    if (schema.sql.includes("'CREDIT_CARD'")) continue
+    const indexes = db.prepare("SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name=? AND sql IS NOT NULL").all(table) as { sql: string }[]
+    db.exec('PRAGMA foreign_keys=OFF')
+    try {
+      transaction(() => {
+        const replacement = schema.sql.replace(/CREATE TABLE\s+(?:IF NOT EXISTS\s+)?["`]?\w+["`]?/i, `CREATE TABLE ${table}_new`).replace("'CASH'", "'CASH','CREDIT_CARD'")
+        db.exec(replacement)
+        db.exec(`INSERT INTO ${table}_new SELECT * FROM ${table}`)
+        db.exec(`DROP TABLE ${table}`)
+        db.exec(`ALTER TABLE ${table}_new RENAME TO ${table}`)
+        for (const index of indexes) db.exec(index.sql)
+        if (db.prepare('PRAGMA foreign_key_check').all().length) throw new Error('Payment migration foreign key failure')
+      })
+    } finally { db.exec('PRAGMA foreign_keys=ON') }
+  }
 }
 
 function addColumn(table: string, column: string, definition: string) {
@@ -532,12 +600,13 @@ function addColumn(table: string, column: string, definition: string) {
 
 export function seed() {
   const count = Number((db.prepare('SELECT COUNT(*) AS count FROM users').get() as { count: number }).count)
+  if(count===0 && process.env.NODE_ENV==='production' && (!process.env.BOOTSTRAP_PASSWORD || process.env.BOOTSTRAP_PASSWORD.length<12)) throw new Error('İlk üretim kurulumu için en az 12 karakter BOOTSTRAP_PASSWORD tanımlanmalıdır.')
   db.prepare("INSERT OR IGNORE INTO users (id,name,role,email,active) VALUES (5,'Ayşe Arslan','ADMIN','ayse@celmak.com',1)").run()
   db.prepare('INSERT OR IGNORE INTO system_settings (key,value) VALUES (?,?)').run('inventory.source', 'LOCAL')
   db.prepare('INSERT OR IGNORE INTO system_settings (key,value) VALUES (?,?)').run('customer.codeMode', 'AUTO')
   db.prepare('INSERT OR IGNORE INTO system_settings (key,value) VALUES (?,?)').run('edocument.provider', 'NOT_CONFIGURED')
-  db.prepare('INSERT OR IGNORE INTO exchange_rates (currency,rate_date,rate,source) VALUES (?,?,?,?)').run('USD', '2026-08-24', 41.25, 'DEMO')
-  db.prepare('INSERT OR IGNORE INTO exchange_rates (currency,rate_date,rate,source) VALUES (?,?,?,?)').run('EUR', '2026-08-24', 48.10, 'DEMO')
+  if(process.env.NODE_ENV!=='production')db.prepare('INSERT OR IGNORE INTO exchange_rates (currency,rate_date,rate,source) VALUES (?,?,?,?)').run('USD', '2026-08-24', 41.25, 'DEMO')
+  if(process.env.NODE_ENV!=='production')db.prepare('INSERT OR IGNORE INTO exchange_rates (currency,rate_date,rate,source) VALUES (?,?,?,?)').run('EUR', '2026-08-24', 48.10, 'DEMO')
   db.prepare("UPDATE approvals SET assigned_to=5 WHERE status='PENDING' AND requested_by=assigned_to AND requested_by<>5").run()
   // Replace only the original demo catalog; preserve product IDs and order links.
   transaction(() => {
@@ -548,7 +617,7 @@ export function seed() {
     renameDemo.run('CLM-RMK-001', 'Römork', 'CLM-SRV-001', 'Kurulum ve Devreye Alma', 'CLM-RMK-001')
   })
   transaction(() => seedMachineCatalog())
-  transaction(() => seedDemoSpareParts(db))
+  if(process.env.NODE_ENV!=='production')transaction(() => seedDemoSpareParts(db))
   if (count > 0) { ensureSecurityAndLedger(); return }
 
   transaction(() => {
@@ -558,6 +627,7 @@ export function seed() {
     addUser.run(3, 'Zeynep Demir', 'ACCOUNTING', 'zeynep@celmak.com')
     addUser.run(4, 'Ali Çetin', 'SHIPPING', 'ali@celmak.com')
 
+    if(process.env.NODE_ENV!=='production'){
     const addCustomer = db.prepare(`INSERT INTO customers
       (code, name, tax_number, phone, email, city, payment_term_days, risk_limit, balance)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
@@ -572,9 +642,11 @@ export function seed() {
     addProduct.run('CLM-SLJ-003', '3 Sıralı Silaj Makinası', 'Adet', 28500, 26000, 20, 68)
     addProduct.run('CLM-KLT-001', 'Kültivatör', 'Adet', 4750, 4200, 20, 240)
     addProduct.run('CLM-RMK-001', 'Römork', 'Adet', 18000, 15000, 20, 999)
+    }
 
   })
   ensureSecurityAndLedger()
+  if(process.env.NODE_ENV==='production')db.prepare('UPDATE users SET must_change_password=1').run()
 }
 
 function seedMachineCatalog() {
@@ -604,7 +676,11 @@ function seedMachineCatalog() {
 
 function ensureSecurityAndLedger(){
   const users=db.prepare('SELECT id FROM users WHERE password_hash IS NULL').all() as {id:number}[]
-  for(const user of users){const salt=randomBytes(16).toString('hex');const hash=scryptSync('Celmak!2026',salt,64).toString('hex');db.prepare("UPDATE users SET password_hash=?,password_changed_at=CURRENT_TIMESTAMP WHERE id=?").run(`${salt}:${hash}`,user.id)}
+  for(const user of users){const salt=randomBytes(16).toString('hex');const hash=scryptSync(process.env.NODE_ENV==='production' ? process.env.BOOTSTRAP_PASSWORD || randomBytes(32).toString('base64url') : 'Celmak!2026',salt,64).toString('hex');db.prepare("UPDATE users SET password_hash=?,password_changed_at=CURRENT_TIMESTAMP WHERE id=?").run(`${salt}:${hash}`,user.id)}
+  if(process.env.NODE_ENV==='production') {
+    const rows=db.prepare('SELECT id,password_hash FROM users WHERE password_hash IS NOT NULL').all() as {id:number;password_hash:string}[]
+    for(const user of rows){const [salt,hash]=user.password_hash.split(':');if(hash===scryptSync('Celmak!2026',salt,64).toString('hex'))db.prepare('UPDATE users SET must_change_password=1 WHERE id=?').run(user.id)}
+  }
   const ledgerCount=Number((db.prepare('SELECT COUNT(*) count FROM account_transactions').get() as {count:number}).count)
   if(ledgerCount===0)transaction(()=>{
     const customers=db.prepare('SELECT id,balance FROM customers').all() as {id:number;balance:number}[]

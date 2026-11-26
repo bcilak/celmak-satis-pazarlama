@@ -65,13 +65,24 @@ Veriler `celmak-data` adlı Docker volume'ünde kalır; güncellemede silinmez.
 
 ### 5. Yedekleme
 
+SQLite WAL kullanır. Çalışan sistemde yalnızca `celmak.db` dosyasını kopyalamayın;
+son işlemler WAL dosyasında kalabilir. Tutarlı ve bütünlüğü doğrulanmış yedek oluşturun:
+
 ```bash
-# Volume'deki veritabanını bir dosyaya yedekle
-docker run --rm -v celmak_celmak-data:/data -v "$PWD":/backup busybox \
-  sh -c "cp /data/celmak.db /backup/celmak-$(date +%F).db"
+docker compose exec app npm run backup
 ```
 
-> Volume adı genelde `<proje>_celmak-data` olur; `docker volume ls` ile doğrulayın.
+Dosya `/data/backups` altında oluşturulur. Çıktıdaki dosya adını kullanarak
+konteynerden dışarı alın:
+
+```bash
+docker cp celmak:/data/backups/DOSYA_ADI.db ./DOSYA_ADI.db
+```
+
+Docker olmadan: `npm run backup` veya `npm run backup -- /hedef/yedek.db`.
+`DATA_DIR` gerçek veritabanı klasörünü göstermelidir. Mevcut yedeklerin üzerine yazılmaz.
+Yedekleri sunucu dışında da saklayın. Geri yükleme sırasında uygulamayı durdurun;
+veritabanını, WAL ve SHM dosyalarını çalışan uygulama altında değiştirmeyin.
 
 ---
 
@@ -96,6 +107,12 @@ HTTPS sertifikası:
 ---
 
 ## C. Yayına almadan önce (zorunlu)
+
+İlk üretim kurulumunda `deploy/celmak.env` dosyasında en az 12 karakterlik
+`BOOTSTRAP_PASSWORD` tanımlayın. Sabit demo parolası üretim kurulumunda kullanılmaz.
+Mevcut veritabanlarındaki demo parolasını kullanan hesaplar ilk girişte parola değiştirmeye yönlendirilir.
+Parola sıfırlama e-posta entegrasyonu bağlı değilken yönetici geçici parola verebilir.
+
 
 - **Tüm başlangıç/demo parolalarını değiştirin.** `Celmak!2026` ortak demo
   parolası ve demo hesaplar canlıya taşınmamalıdır.

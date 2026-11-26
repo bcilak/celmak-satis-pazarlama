@@ -1,3 +1,6 @@
+import { useUnsavedChanges } from "./useUnsavedChanges";
+import { UnsavedChangesDialog } from "./UnsavedChangesDialog";
+import { RevisionRequests, type RevisionRequest } from "./RevisionReview";
 import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, ChartColumn, PencilLine, Pencil, Plus, Printer, StickyNote, TriangleAlert, Undo2, X } from "lucide-react";
@@ -232,7 +235,7 @@ function DocHeader({ title, number, date, extra }: { title: string; number: stri
 
 type SaleDoc = {
   sale: {
-    id: number; number: string; status: string; note?: string; paymentMethod: string; cardInstallments?: number | null; orderKind?: "MACHINE" | "SPARE_PART";
+    id: number; number: string; status: string; note?: string; paymentMethod: string; shortfallAmount?: number; shortfallPolicy?: string | null; overpaymentAmount?: number; overpaymentPolicy?: string | null; cardInstallments?: number | null; orderKind?: "MACHINE" | "SPARE_PART";
     subtotal: number; vatTotal: number; grandTotal: number; downPayment: number; advanceAmount: number;
     currency: string; exchangeRate: number; createdAt: string; orderDate?: string; approvedAt?: string | null;
     customerId: number; customerCode: string; customerName: string; customerTaxNumber?: string; customerTaxOffice?: string; customerPhone?: string; customerEmail?: string; customerCity?: string; customerDistrict?: string; customerAddress?: string;
@@ -242,6 +245,7 @@ type SaleDoc = {
   schedule: { id: number; sequenceNo: number; paymentType: string; dueDate: string; amount: number; paidAmount: number; currency: string; status: string; instrumentId?: number | null; instrumentNumber?: string | null; instrumentStatus?: string | null }[];
   shipments: { id: number; number: string; status: string; plannedDate: string; actualDate?: string; dispatchNumber?: string; deliveryAddress?: string }[];
   returns: { id: number; number: string; returnDate: string; reason: string; subtotal: number; vatTotal: number; grandTotal: number; currency: string; createdBy: string; items: { quantity: number; lineTotal: number; name: string; code: string; unit: string }[] }[];
+  revisionRequests?: RevisionRequest[];
   amendments?: { id: number; number: string; amendmentDate: string; reason: string; previousTotal: number; newTotal: number; difference: number; currency: string; settlement: string; settlementDueDate?: string | null; createdBy: string; changes: { product: string; oldQuantity: number; newQuantity: number; oldTotal: number; newTotal: number }[]; paymentPlan?: { replaced: { paymentType: string; dueDate: string; amount: number; instrumentNumber?: string | null }[]; plan: PlanRow[] } | null }[];
 };
 export type { SaleDoc };
@@ -500,12 +504,12 @@ export function MachineReport() {
       <p className="print-only report-range">{longDate(from)} – {longDate(to)} · {includePending ? "Onaylı + onay bekleyen" : "Yalnızca onaylı"} siparişler</p>
       {error && <div className="error-box">{error}</div>}
       <div className="metric-grid report-metrics">
-        <div className="metric"><div><small>Toplam makine</small><strong>{qty(totalMachines)}</strong><p>İadeler düşülmüş net adet</p></div></div>
-        <div className="metric"><div><small>Sevk edilen</small><strong>{qty(totalShipped)}</strong><p>Sevk bekleyen: {qty(Math.max(0, rows.reduce((s, r) => s + r.quantity, 0) - totalShipped))}</p></div></div>
-        <div className="metric"><div><small>Model sayısı</small><strong>{modelCount}</strong><p>Sipariş alan farklı model</p></div></div>
-        <div className="metric"><div><small>Bayi sayısı</small><strong>{dealerCount}</strong><p>Bu dönemde sipariş veren bayi</p></div></div>
+        <button type="button" className="metric drill-card" onClick={()=>{setTab("dealers");setDealersOnly(false);document.getElementById("rapor-detaylari")?.scrollIntoView({behavior:"smooth"});}}><div><small>Toplam makine</small><strong>{qty(totalMachines)}</strong><p>İadeler düşülmüş net adet</p></div></button>
+        <button type="button" className="metric drill-card" onClick={()=>{setTab("dealers");setDealersOnly(false);document.getElementById("rapor-detaylari")?.scrollIntoView({behavior:"smooth"});}}><div><small>Sevk edilen</small><strong>{qty(totalShipped)}</strong><p>Sevk bekleyen: {qty(Math.max(0, rows.reduce((s, r) => s + r.quantity, 0) - totalShipped))}</p></div></button>
+        <button type="button" className="metric drill-card" onClick={()=>{setTab("models");setDealersOnly(false);document.getElementById("rapor-detaylari")?.scrollIntoView({behavior:"smooth"});}}><div><small>Model sayısı</small><strong>{modelCount}</strong><p>Sipariş alan farklı model</p></div></button>
+        <button type="button" className="metric drill-card" onClick={()=>{setTab("dealers");setDealersOnly(true);document.getElementById("rapor-detaylari")?.scrollIntoView({behavior:"smooth"});}}><div><small>Bayi sayısı</small><strong>{dealerCount}</strong><p>Bu dönemde sipariş veren bayi</p></div></button>
       </div>
-      <div className="detail-tabs no-print">
+      <div className="detail-tabs no-print" id="rapor-detaylari">
         <button className={tab === "models" ? "active" : ""} onClick={() => setTab("models")}>Model bazında toplam</button>
         <button className={tab === "dealers" ? "active" : ""} onClick={() => setTab("dealers")}>Bayi bazında dağılım</button>
       </div>
@@ -705,8 +709,10 @@ export function SaleReturnPanel({ data, canReturn, onDone }: { data: SaleDoc; ca
 /* ------------------------------------------------------------------ */
 
 type PlanRow = { paymentType: string; dueDate: string; amount: number };
-const planTypeLabels: Record<string, string> = { BANK_TRANSFER: "Havale / EFT", CHECK: "Çek", PROMISSORY_NOTE: "Senet" };
+const planTypeLabels: Record<string, string> = { CASH: "Nakit", CREDIT_CARD: "Kredi kartı", BANK_TRANSFER: "Havale / EFT", CHECK: "Çek", PROMISSORY_NOTE: "Senet" };
 const settlementLabels: Record<string, string> = {
+  CASH: "Nakit",
+  CREDIT_CARD: "Kredi kartı",
   REPLAN: "Ödeme planı değiştirildi",
   OPEN_ACCOUNT: "Açık cari (Tahsilatlar'dan alınacak)",
   BANK_TRANSFER: "Vadeli havale / EFT",
@@ -723,10 +729,12 @@ const addDays = (iso: string, days: number) => {
 type AmendLine = { key: string; saleItemId?: number; productId: number; name: string; detail: string; quantity: number; unitPrice: number; vatRate: number; shipped: number; returned: number; original?: { quantity: number; lineTotal: number } };
 
 export function SaleAmendPanel({ data, canAmend, onDone }: { data: SaleDoc; canAmend: boolean; onDone: (message: string) => void }) {
+  const guard=useUnsavedChanges();
   const s = data.sale;
   const approved = ["APPROVED", "COMPLETED"].includes(s.status);
   const [open, setOpen] = useState(false);
-  const [lines, setLines] = useState<AmendLine[]>([]);
+  const [lines, setStoredLines] = useState<AmendLine[]>([]);
+  const setLines:typeof setStoredLines=(value)=>{guard.markDirty();setStoredLines(value);};
   const [products, setProducts] = useState<Product[]>([]);
   const [search, setSearch] = useState("");
   const [reason, setReason] = useState("");
@@ -737,21 +745,24 @@ export function SaleAmendPanel({ data, canAmend, onDone }: { data: SaleDoc; canA
   const [error, setError] = useState("");
   // Ödeme planını değiştirme: ödenmemiş ve evrakı teslim alınmamış vadeler iptal edilip yeni plan kurulur.
   const [planMode, setPlanMode] = useState<"KEEP" | "REPLAN">("KEEP");
-  const [plan, setPlan] = useState<PlanRow[]>([]);
+  const [plan, setStoredPlan] = useState<PlanRow[]>([]);
+  const setPlan:typeof setStoredPlan=(value)=>{guard.markDirty();setStoredPlan(value);};
   const [planCount, setPlanCount] = useState(1);
   const amendments = data.amendments || [];
-  const replaceable = data.schedule.filter((x) => x.sequenceNo > 0 && ["PLANNED", "INSTRUMENT_CREATED"].includes(x.status) && x.paidAmount < 0.005 && ["BANK_TRANSFER", "CHECK", "PROMISSORY_NOTE"].includes(x.paymentType) && (!x.instrumentId || x.instrumentStatus === "PLANNED"));
+  const pendingRevision = data.revisionRequests?.some(r=>r.status==="PENDING");
+  const replaceable = data.schedule.filter((x) => x.sequenceNo > 0 && ["PLANNED", "INSTRUMENT_CREATED"].includes(x.status) && x.paidAmount < 0.005 && ["CASH", "CREDIT_CARD", "BANK_TRANSFER", "CHECK", "PROMISSORY_NOTE"].includes(x.paymentType) && (!x.instrumentId || x.instrumentStatus === "PLANNED"));
   const fixedRows = data.schedule.filter((x) => x.sequenceNo > 0 && !replaceable.includes(x) && x.status !== "PAID");
   const openTotal = Number(replaceable.reduce((t, x) => t + x.amount, 0).toFixed(2));
 
   const start = () => {
-    setLines(data.items.map((item) => ({
+    guard.allowLeave();
+    setStoredLines(data.items.map((item) => ({
       key: `item-${item.id}`, saleItemId: item.id, productId: item.productId, name: item.name, detail: [item.model, item.code].filter(Boolean).join(" · "),
       quantity: item.quantity, unitPrice: Number((item.lineTotal / item.quantity).toFixed(2)), vatRate: item.vatRate,
       shipped: item.shippedQuantity, returned: item.returnedQuantity, original: { quantity: item.quantity, lineTotal: item.lineTotal },
     })));
     setReason(""); setError(""); setSearch(""); setSettlement("OPEN_ACCOUNT"); setDate(todayIso()); setDueDate(addDays(todayIso(), 30));
-    setPlanMode("KEEP"); setPlan(replaceable.map((x) => ({ paymentType: x.paymentType, dueDate: x.dueDate, amount: x.amount }))); setPlanCount(Math.max(1, replaceable.length));
+    setPlanMode("KEEP"); setStoredPlan(replaceable.map((x) => ({ paymentType: x.paymentType, dueDate: x.dueDate, amount: x.amount }))); setPlanCount(Math.max(1, replaceable.length));
     setOpen(true);
     if (!products.length) api<Product[]>("/products").then(setProducts).catch((e) => setError(e.message));
   };
@@ -767,6 +778,7 @@ export function SaleAmendPanel({ data, canAmend, onDone }: { data: SaleDoc; canA
   const planMismatch = planMode === "REPLAN" && plan.length > 0 && Math.abs(planTotal - planTarget) > 0.01;
   const planInvalid = planMode === "REPLAN" && (planMismatch || plan.some((x) => x.amount <= 0 || !x.dueDate || x.dueDate < date) || (!plan.length && planTarget > 0.009 && !replaceable.length));
   const distribute = (count: number, type?: string) => {
+    guard.markDirty();
     const n = Math.max(1, Math.min(24, count));
     const base = Math.floor((planTarget / n) * 100) / 100;
     const firstDue = plan[0]?.dueDate && plan[0].dueDate >= date ? plan[0].dueDate : addDays(date, 30);
@@ -776,9 +788,9 @@ export function SaleAmendPanel({ data, canAmend, onDone }: { data: SaleDoc; canA
       amount: i === n - 1 ? Number((planTarget - base * i).toFixed(2)) : base,
     })));
   };
-  const setAllTypes = (type: string) => setPlan((cur) => (cur.length ? cur.map((x) => ({ ...x, paymentType: type })) : [{ paymentType: type, dueDate: addDays(date, 30), amount: planTarget }]));
+  const setAllTypes = (type: string) => {guard.markDirty();setPlan((cur) => (cur.length ? cur.map((x) => ({ ...x, paymentType: type })) : [{ paymentType: type, dueDate: addDays(date, 30), amount: planTarget }]))};
   const patchPlan = (index: number, change: Partial<PlanRow>) => setPlan((cur) => cur.map((x, i) => (i === index ? { ...x, ...change } : x)));
-  const changed = lines.some((l) => !l.original || l.quantity !== l.original.quantity || Math.abs(lineTotal(l) - l.original.lineTotal) >= 0.01);
+  const changed = lines.some((l) => !l.original || l.quantity !== l.original.quantity || Math.abs(lineTotal(l) - l.original.lineTotal) >= 0.01 || l.vatRate !== data.items.find(x=>x.id===l.saleItemId)?.vatRate);
   const invalid = lines.find((l) => l.quantity < l.shipped || (l.quantity > 0 && l.unitPrice <= 0));
   const kindOk = (p: Product) => (s.orderKind === "SPARE_PART" ? p.partCategory !== "MACHINE" : p.partCategory === "MACHINE");
   const words = search.trim().toLocaleLowerCase("tr-TR").split(/\s+/).filter(Boolean);
@@ -786,6 +798,7 @@ export function SaleAmendPanel({ data, canAmend, onDone }: { data: SaleDoc; canA
     ? products.filter((p) => kindOk(p) && !lines.some((l) => l.productId === p.id) && words.every((w) => `${p.name} ${p.code} ${p.manufacturerModel || ""} ${p.productGroup || ""}`.toLocaleLowerCase("tr-TR").includes(w))).slice(0, 8)
     : [];
   const addProduct = (p: Product) => {
+    guard.markDirty();
     const vat = (VAT_RATES as readonly number[]).includes(p.vatRate) ? p.vatRate : 20;
     const net = s.currency === "TRY" ? p.unitPrice : p.unitPrice / s.exchangeRate;
     setLines((cur) => [...cur, { key: `new-${p.id}`, productId: p.id, name: p.name, detail: [p.manufacturerModel, p.productGroup].filter(Boolean).join(" · ") || p.code, quantity: 1, unitPrice: p.manualPrice ? 0 : Number((net * (1 + vat / 100)).toFixed(2)), vatRate: vat, shipped: 0, returned: 0 }]);
@@ -808,7 +821,7 @@ export function SaleAmendPanel({ data, canAmend, onDone }: { data: SaleDoc; canA
           paymentPlan: planMode === "REPLAN" ? plan : undefined,
         }),
       });
-      setOpen(false);
+      guard.allowLeave();setOpen(false);
       onDone(result.message);
     } catch (e) {
       setError((e as Error).message);
@@ -820,13 +833,15 @@ export function SaleAmendPanel({ data, canAmend, onDone }: { data: SaleDoc; canA
   if (!approved && !amendments.length) return null;
   return (
     <section className="panel sale-amend">
+      <UnsavedChangesDialog guard={guard}/>
       <div className="panel-title">
         <h2>Sipariş revizyonları</h2>
-        {canAmend && approved && !open && <button type="button" className="mini-btn" onClick={start}><PencilLine /> Siparişi / ödeme şeklini revize et</button>}
+        {canAmend && approved && !open && !pendingRevision && <button type="button" className="mini-btn" onClick={start}><PencilLine /> Siparişi / ödeme şeklini revize et</button>}
       </div>
-      {open && (
-        <form className="amend-form" onSubmit={submit}>
-          <p className="info-note">Miktar ve fiyatları değiştirin, ürün ekleyin veya çıkarın. Fiyatlar KDV dahildir. Sevk edilmiş miktarın altına inilemez (azaltmak için iade kullanın). Kaydedince fark cariye işlenir ve revizyon geçmişe yazılır.</p>
+      <RevisionRequests requests={data.revisionRequests||[]}/>
+      {open && !pendingRevision && (
+        <form className="amend-form" onSubmit={submit} onChange={guard.markDirty}>
+          <p className="info-note">Miktar ve fiyatları değiştirin, ürün ekleyin veya çıkarın. Fiyatlar KDV dahildir. Sevk edilmiş miktarın altına inilemez (azaltmak için iade kullanın). Değişiklikler farklı bir yöneticinin onayına gönderilir. Onaylanana kadar sipariş ve cari değişmez.</p>
           <div className="table-wrap">
             <table className="amend-table">
               <thead><tr><th>Ürün</th><th className="num">Sevk edilen</th><th>Miktar</th><th>Birim fiyat (KDV dahil)</th><th>KDV</th><th className="num">Tutar</th><th /></tr></thead>
@@ -873,9 +888,9 @@ export function SaleAmendPanel({ data, canAmend, onDone }: { data: SaleDoc; canA
           {planMode === "KEEP" && difference > 0.009 && (
             <div className="amend-settlement">
               <b>Fark nasıl ödenecek?</b>
-              <div className="chip-filters">{["OPEN_ACCOUNT", "BANK_TRANSFER", "CHECK", "PROMISSORY_NOTE"].map((v) => <button type="button" key={v} className={settlement === v ? "active" : ""} onClick={() => setSettlement(v)}>{settlementLabels[v]}</button>)}</div>
+              <div className="chip-filters">{["OPEN_ACCOUNT", "CASH", "CREDIT_CARD", "BANK_TRANSFER", "CHECK", "PROMISSORY_NOTE"].map((v) => <button type="button" key={v} className={settlement === v ? "active" : ""} onClick={() => setSettlement(v)}>{settlementLabels[v]}</button>)}</div>
               {settlement !== "OPEN_ACCOUNT" && <label className="field"><span>Vade tarihi</span><input type="date" required value={dueDate} onChange={(e) => setDueDate(e.target.value)} /></label>}
-              <small className="muted-note">{settlement === "OPEN_ACCOUNT" ? "Fark cari bakiyeye eklenir; ödeme gelince Tahsilatlar ekranından girilir." : settlement === "BANK_TRANSFER" ? "Ödeme planına vadeli havale satırı eklenir." : "Ödeme planına eklenir ve Çek ve Senetler ekranında planlı evrak oluşur."}</small>
+              <small className="muted-note">{settlement === "OPEN_ACCOUNT" ? "Fark cari bakiyeye eklenir; ödeme gelince Tahsilatlar ekranından girilir." : ["CASH", "CREDIT_CARD", "BANK_TRANSFER"].includes(settlement) ? "Seçilen yöntemle ödeme planı eklenir; tahsilat Tahsilatlar ekranından kaydedilir." : "Ödeme planına eklenir ve Çek ve Senetler ekranında planlı evrak oluşur."}</small>
             </div>
           )}
           {planMode === "REPLAN" && (
@@ -890,7 +905,7 @@ export function SaleAmendPanel({ data, canAmend, onDone }: { data: SaleDoc; canA
                 <>
                   <div className="replan-tools">
                     <span>Hepsini şuna çevir:</span>
-                    <div className="chip-filters">{["BANK_TRANSFER", "CHECK", "PROMISSORY_NOTE"].map((t) => <button type="button" key={t} className={plan.length > 0 && plan.every((x) => x.paymentType === t) ? "active" : ""} onClick={() => setAllTypes(t)}>{planTypeLabels[t]}</button>)}</div>
+                    <div className="chip-filters">{["CASH", "CREDIT_CARD", "BANK_TRANSFER", "CHECK", "PROMISSORY_NOTE"].map((t) => <button type="button" key={t} className={plan.length > 0 && plan.every((x) => x.paymentType === t) ? "active" : ""} onClick={() => setAllTypes(t)}>{planTypeLabels[t]}</button>)}</div>
                     <label className="field"><span>Taksit sayısı</span><input type="number" min={1} max={24} value={planCount} onChange={(e) => setPlanCount(Number(e.target.value))} /></label>
                     <button type="button" className="mini-btn" onClick={() => distribute(planCount)}>Tutarı eşit dağıt</button>
                   </div>
@@ -898,7 +913,7 @@ export function SaleAmendPanel({ data, canAmend, onDone }: { data: SaleDoc; canA
                     {plan.map((row, i) => (
                       <div key={i}>
                         <span className="row-no">{i + 1}.</span>
-                        <select value={row.paymentType} onChange={(e) => patchPlan(i, { paymentType: e.target.value })} aria-label={`${i + 1}. ödeme şekli`}>{["BANK_TRANSFER", "CHECK", "PROMISSORY_NOTE"].map((t) => <option key={t} value={t}>{planTypeLabels[t]}</option>)}</select>
+                        <select value={row.paymentType} onChange={(e) => patchPlan(i, { paymentType: e.target.value })} aria-label={`${i + 1}. ödeme şekli`}>{["CASH", "CREDIT_CARD", "BANK_TRANSFER", "CHECK", "PROMISSORY_NOTE"].map((t) => <option key={t} value={t}>{planTypeLabels[t]}</option>)}</select>
                         <input type="date" min={date} value={row.dueDate} onChange={(e) => patchPlan(i, { dueDate: e.target.value })} aria-label={`${i + 1}. vade`} />
                         <MoneyInput currency={s.currency} value={row.amount} invalid={row.amount <= 0} onChange={(v) => patchPlan(i, { amount: v })} />
                         <button type="button" className="mini-btn" title="Satırı sil" onClick={() => setPlan((cur) => cur.filter((_, j) => j !== i))}><X /></button>
@@ -919,12 +934,12 @@ export function SaleAmendPanel({ data, canAmend, onDone }: { data: SaleDoc; canA
           </div>
           {error && <div className="error-box">{error}</div>}
           <div className="head-actions">
-            <button type="button" className="mini-btn" onClick={() => setOpen(false)} disabled={busy}>Vazgeç</button>
-            <button className="primary-btn" disabled={busy || (!changed && planMode !== "REPLAN") || Boolean(invalid) || planInvalid || reason.trim().length < 3 || !lines.some((l) => l.quantity > 0)}>{busy ? "Kaydediliyor…" : "Revizyonu kaydet"}</button>
+            <button type="button" className="mini-btn" onClick={() => {if(guard.dirty&&!window.confirm("Kaydedilmemiş revizyon değişiklikleri silinsin mi?"))return;guard.allowLeave();setOpen(false);}} disabled={busy}>Vazgeç</button>
+            <button className="primary-btn" disabled={busy || (!changed && planMode !== "REPLAN") || Boolean(invalid) || planInvalid || reason.trim().length < 3 || !lines.some((l) => l.quantity > 0)}>{busy ? "Kaydediliyor…" : "Revizyonu onaya gönder"}</button>
           </div>
         </form>
       )}
-      {!open && !amendments.length && <p className="info-note pad">Bu sipariş henüz revize edilmedi.{canAmend ? " Bayi kalem veya fiyat değişikliği isterse “Siparişi revize et” ile güncelleyin; fark cariye otomatik işlenir." : ""}</p>}
+      {!open && !amendments.length && <p className="info-note pad">Bu sipariş henüz revize edilmedi.{canAmend ? " Bayi kalem veya fiyat değişikliği isterse “Siparişi revize et” ile güncelleyin; değişiklikler tekrar yönetici onayına gönderilir." : ""}</p>}
       {amendments.length > 0 && (
         <div className="compact-list amend-history">
           {amendments.map((a) => (

@@ -1,8 +1,9 @@
-import { useId, useRef, useState, type KeyboardEvent } from "react";
+import { normalizeSearch } from "./search";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { Search, X } from "lucide-react";
 import { customerTagLabels, money, type Customer } from "./types";
 
-const fold = (value: string) => value.toLocaleLowerCase("tr-TR");
+const fold = normalizeSearch;
 
 /**
  * Aramalı cari seçimi: ad, cari kodu, il/ilçe veya telefonla süzer.
@@ -27,6 +28,7 @@ export function CustomerPicker({
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const selected = customers.find((c) => c.id === value);
+  useEffect(()=>{inputRef.current?.setCustomValidity(required&&!selected?"Lütfen listeden bir cari seçin.":"");},[required,selected]);
   const words = fold(query).split(/\s+/).filter(Boolean);
   const matches = (words.length
     ? customers.filter((c) => {
@@ -42,7 +44,7 @@ export function CustomerPicker({
     setOpen(false);
   };
   const onKey = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "ArrowDown") { event.preventDefault(); setOpen(true); setActive((i) => Math.min(i + 1, matches.length - 1)); }
+    if (event.key === "ArrowDown") { event.preventDefault(); setOpen(true); setActive((i) => Math.max(0,Math.min(i + 1, matches.length - 1))); }
     else if (event.key === "ArrowUp") { event.preventDefault(); setActive((i) => Math.max(i - 1, 0)); }
     else if (event.key === "Enter" && open && matches[active]) { event.preventDefault(); choose(matches[active]); }
     else if (event.key === "Escape") { setOpen(false); setQuery(""); }
@@ -56,6 +58,7 @@ export function CustomerPicker({
         <input
           ref={inputRef}
           role="combobox"
+          aria-label="Cari seçimi"
           aria-expanded={open}
           aria-controls={listId}
           aria-autocomplete="list"
@@ -66,7 +69,7 @@ export function CustomerPicker({
           required={required && !selected}
           onFocus={() => { setOpen(true); setQuery(""); setActive(0); }}
           onBlur={() => setTimeout(() => setOpen(false), 150)}
-          onChange={(e) => { setQuery(e.target.value); setOpen(true); setActive(0); }}
+          onChange={(e) => { if(selected)onChange(0); setQuery(e.target.value); setOpen(true); setActive(0); }}
           onKeyDown={onKey}
           autoComplete="off"
         />

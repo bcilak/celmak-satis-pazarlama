@@ -5,7 +5,7 @@ Yol haritasının ilk çalışan sürümü. Bu sürüm müşteri ve ürün ana v
 ## Çalıştırma
 
 ```bash
-npm install
+npm ci
 npm run dev
 ```
 
@@ -13,33 +13,50 @@ npm run dev
 - API: `http://127.0.0.1:3001/api`
 - Yerel veritabanı: `data/celmak.db` (ilk çalıştırmada otomatik oluşur)
 
-## Demo kullanıcıları
+## Yerel geliştirme hesapları
 
-Arayüzün sağ üstündeki kullanıcı seçicisinden rol değiştirilebilir:
+Kullanıcı değiştirmek için çıkış yapıp diğer hesapla giriş yapın. Menü sekmeleri
+kullanıcı rolüne ve yönetici tarafından verilen ekran yetkilerine göre görünür.
 
-- Selin Yılmaz — Satış
-- Mehmet Kaya — Yönetici
-- Zeynep Demir — Muhasebe
-- Ali Çetin — Sevkiyat
+| Hesap | Rol |
+| --- | --- |
+| selin@celmak.com | Satış |
+| mehmet@celmak.com | Yönetici |
+| ayse@celmak.com | Yönetici |
+| zeynep@celmak.com | Muhasebe |
+| ali@celmak.com | Sevkiyat |
 
-Bu seçici yalnızca ilk geliştirme sürümündeki rol ve onay akışını kolay test etmek içindir. Canlı sürümde kişisel kullanıcı hesabı, parola/passkey ve iki aşamalı doğrulama ile değiştirilecektir.
+Geliştirme ortamının ilk parolası `Celmak!2026`dır. İlk üretim kurulumu farklıdır:
+`BOOTSTRAP_PASSWORD` en az 12 karakter olmalıdır ve ilk girişte değiştirilir.
+Üretim arayüzünde örnek parola veya hazır giriş bilgisi gösterilmez.
 
-## Temel demo akışı
+## Temel sipariş ve onay akışı
 
-1. Satış kullanıcısı ile yeni satış taslağı oluşturun.
-2. Satışlar ekranından `Onaya gönder` seçeneğini kullanın.
-3. Sağ üstten yönetici kullanıcısına geçin.
-4. Onaylar ekranında satışa onay, ret veya düzeltme kararı verin.
-5. Denetim Kayıtları ekranından bütün hareketleri inceleyin.
+1. Cariyi, ürünleri ve KDV dahil fiyatları seçerek sipariş taslağı oluşturun.
+2. Ödeme/avans ve vade planını düzenleyin. Eksik/fazla tutar varsa ilgili seçimi onaylayın.
+3. Taslağı seçilen farklı yöneticiye onaya gönderin.
+4. Yönetici karar vermeden önce içerik ve ödeme planını inceler; kendi talebini onaylayamaz.
+5. Onaylı sipariş revizyonu ayrı bir talep olarak bekler. Onaylanana kadar asıl sipariş değişmez.
+6. Tahsilat, evrak ve sevkiyat işlemlerini ilgili ekranlarda kaydedin.
 
 ## Kontroller
 
 ```bash
-npm run typecheck
-npm run lint
-npm run build
-npm audit
+npm run verify
 ```
+
+Bu komut tür kontrolünü, lint, geçici veritabanlarıyla API testlerini ve üretim
+derlemesini çalıştırır. Testler canlı veritabanını kullanmaz. API testleri ağ portuna
+bağlanmadan Express işlem hattı üzerinde çalışır.
+
+```bash
+npm run backup
+```
+
+`DATA_DIR` altındaki SQLite veritabanı için tutarlı ve bütünlüğü doğrulanmış yedek
+oluşturur. Kurulum ve geri yükleme notları için `DEPLOYMENT.md` dosyasına bakın.
+Yerel geliştirme veritabanı ile canlı veritabanı ayrıdır; GitHub'dan kod almak
+canlıdaki cari, sipariş veya tahsilat kayıtlarını indirmez.
 
 ## Mevcut kapsam
 
@@ -79,14 +96,14 @@ npm audit
 
 ## Sonraki geliştirme adımı
 
-Gerçek kimlik doğrulama ve iki aşamalı doğrulama tamamlandıktan sonra cari hareket ve kur farkı muhasebeleştirmesi, sevkiyat tabloları, gerçek e-posta sağlayıcısı ve seçilecek ERP/e-Belge servisinin kimlik bilgileri bağlanacaktır.
+Kimlik doğrulama, cari hareketler ve sevkiyat uygulamadadır. Gerçek e-posta sağlayıcısı ve ERP/e-Belge servis bağlantıları ayrıca kurulmalıdır. Sağlayıcı adını seçmek tek başına resmî belge gönderimi yapmaz.
 
 > e-Belge ekranındaki sağlayıcı seçimi adaptör ve kuyruk katmanını test eder. Logo/Mikro/Netsis veya özel entegratörün gerçek API kimlik bilgileri tanımlanmadan GİB'e resmî belge gönderilmez.
 
 ## İlk giriş
 
 - Kullanıcı e-postalarından biriyle giriş yapılır (`selin@celmak.com`, `mehmet@celmak.com`, `zeynep@celmak.com`, `ali@celmak.com`, `ayse@celmak.com`).
-- İlk geliştirme parolası: `Celmak!2026`
+- Yalnızca yerel geliştirme parolası: `Celmak!2026`. İlk üretim kurulumu için `BOOTSTRAP_PASSWORD` kullanılır.
 - Canlıya geçişten önce bütün başlangıç parolaları değiştirilmelidir.
 - Yerel geliştirmede parola sıfırlama bağlantısı API terminaline yazılır. Canlı ortamda e-posta sağlayıcısına teslim edilecektir.
 - Passkey `localhost` üzerinde çalışır; canlıda `WEBAUTHN_RP_ID` ve `WEBAUTHN_ORIGIN` HTTPS alan adına ayarlanmalıdır.
@@ -105,7 +122,7 @@ Akış testi (önce derleme gerekir):
 
 ```bash
 npm run build
-node tests/order-workflows.mjs
+node tests/order-workflows.mjs --in-process
 ```
 
 Test, ayrı geçici veritabanında 2 milyon TL avans, makine/parça siparişleri, kısmi mahsup, düzenleme/revizyon, mükerrer onay ve yetersiz bakiye kontrollerini çalıştırır.

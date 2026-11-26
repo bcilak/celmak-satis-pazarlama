@@ -1,3 +1,5 @@
+import { matchesWords } from "./search";
+import { downloadCsv } from "./csv";
 import { Fragment, useEffect, useState } from "react";
 import { NavLink } from "react-router-dom";
 import { ChevronRight, Search, TriangleAlert } from "lucide-react";
@@ -19,6 +21,7 @@ export function ReportTabs() {
     <nav className="report-tabs" aria-label="Raporlar">
       <NavLink end to="/raporlar">Makine siparişleri</NavLink>
       <NavLink to="/raporlar/evraksiz">Evraksız alacaklar</NavLink>
+      <NavLink to="/raporlar/supheli">Şüpheli alacaklar</NavLink>
     </nav>
   );
 }
@@ -31,17 +34,16 @@ export function UnbackedReport() {
   const [data, setData] = useState<Report | null>(null);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<"ALL" | "OVERDUE" | "UNPLANNED">("ALL");
+  const [filter, setFilter] = useState<"ALL" | "OVERDUE" | "UNPLANNED" | "INSTRUMENTS" | "TRANSFERS">("ALL");
   const [openId, setOpenId] = useState<number | null>(null);
   useEffect(() => {
     api<Report>("/reports/unbacked").then(setData).catch((e) => setError(e.message));
   }, []);
   if (error) return <div className="error-box">{error}</div>;
   if (!data) return <div className="loading">Rapor hazırlanıyor…</div>;
-  const words = query.trim().toLocaleLowerCase("tr-TR").split(/\s+/).filter(Boolean);
   const rows = data.rows.filter((r) =>
-    (filter === "ALL" || (filter === "OVERDUE" ? r.overdue > 0.009 : r.unplanned > 0.009)) &&
-    words.every((w) => `${r.name} ${r.code} ${r.city || ""}`.toLocaleLowerCase("tr-TR").includes(w)));
+    (filter === "ALL" || (filter === "OVERDUE" ? r.overdue > 0.009 : filter === "INSTRUMENTS" ? r.pendingInstruments > 0.009 : filter === "TRANSFERS" ? r.plannedTransfers > 0.009 : r.unplanned > 0.009)) &&
+    matchesWords(`${r.name} ${r.code} ${r.city||""}`,query));
   const t = data.totals;
   return (
     <>
@@ -54,19 +56,19 @@ export function UnbackedReport() {
       </div>
       <ReportTabs />
       <section className="unbacked-metrics">
-        <div className="main"><small>Toplam evraksız alacak</small><b>{money(t.balance)}</b><span>{t.customers} cari</span></div>
-        <div><small>Planı olmayan açık cari</small><b>{money(t.unplanned)}</b><span>Vade veya evrak bağlanmamış</span></div>
-        <div><small>Teslim alınmamış çek / senet</small><b>{money(t.pendingInstruments)}</b><span>Planlı evrak bekleniyor</span></div>
-        <div><small>Vadeli havale bekleyen</small><b>{money(t.plannedTransfers)}</b><span>Ödeme planında</span></div>
-        <div className="danger"><small>Vadesi geçmiş</small><b>{money(t.overdue)}</b><span>Hemen takip edilmeli</span></div>
+        <button type="button" aria-pressed={filter==="ALL"} onClick={()=>{setQuery("");setFilter("ALL");}} className="main"><small>Toplam evraksız alacak</small><b>{money(t.balance)}</b><span>{t.customers} cari</span></button>
+        <button type="button" aria-pressed={filter==="UNPLANNED"} onClick={()=>{setQuery("");setFilter("UNPLANNED");}}><small>Planı olmayan açık cari</small><b>{money(t.unplanned)}</b><span>Vade veya evrak bağlanmamış</span></button>
+        <button type="button" aria-pressed={filter==="INSTRUMENTS"} onClick={()=>{setQuery("");setFilter("INSTRUMENTS");}}><small>Teslim alınmamış çek / senet</small><b>{money(t.pendingInstruments)}</b><span>Planlı evrak bekleniyor</span></button>
+        <button type="button" aria-pressed={filter==="TRANSFERS"} onClick={()=>{setQuery("");setFilter("TRANSFERS");}}><small>Vadeli havale bekleyen</small><b>{money(t.plannedTransfers)}</b><span>Ödeme planında</span></button>
+        <button type="button" aria-pressed={filter==="OVERDUE"} onClick={()=>{setQuery("");setFilter("OVERDUE");}} className="danger"><small>Vadesi geçmiş</small><b>{money(t.overdue)}</b><span>Hemen takip edilmeli</span></button>
       </section>
       <section className="panel">
         <div className="toolbar unbacked-toolbar">
           <label className="search-input"><Search /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Cari adı, kodu veya il ara…" /></label>
           <div className="chip-filters">
-            {([["ALL", "Tümü"], ["OVERDUE", "Vadesi geçenler"], ["UNPLANNED", "Planı olmayanlar"]] as const).map(([v, l]) => <button type="button" key={v} className={filter === v ? "active" : ""} onClick={() => setFilter(v)}>{l}</button>)}
+            {([["ALL", "Tümü"], ["OVERDUE", "Vadesi geçenler"], ["UNPLANNED", "Planı olmayanlar"], ["INSTRUMENTS", "Evrak bekleyenler"], ["TRANSFERS", "Havale bekleyenler"]] as const).map(([v, l]) => <button type="button" key={v} className={filter === v ? "active" : ""} onClick={() => setFilter(v)}>{l}</button>)}
           </div>
-          <span><b>{rows.length}</b> cari · {money(rows.reduce((s, r) => s + r.balance, 0))}</span>
+          <span><b>{rows.length}</b> cari · {money(rows.reduce((s, r) => s + r.balance, 0))}</span><button type="button" className="mini-btn" disabled={!rows.length} onClick={()=>downloadCsv('celmak-evraksiz-alacaklar.csv',['Cari kodu','Cari adı','İl','Borç (TL)','Plansız (TL)','Teslim alınmamış evrak (TL)','Vadeli ödeme (TL)','Geciken (TL)'],rows.map(x=>[x.code,x.name,x.city,x.balance,x.unplanned,x.pendingInstruments,x.plannedTransfers,x.overdue]))}>Excel için CSV indir</button>
         </div>
         <div className="table-wrap">
           <table className="unbacked-table">
@@ -81,7 +83,7 @@ export function UnbackedReport() {
                     <td className="num">{r.pendingInstruments > 0.009 ? money(r.pendingInstruments) : "—"}</td>
                     <td className="num">{r.plannedTransfers > 0.009 ? money(r.plannedTransfers) : "—"}</td>
                     <td className="num">{r.overdue > 0.009 ? <b className="danger-text"><TriangleAlert className="inline-icon" /> {money(r.overdue)}</b> : "—"}</td>
-                    <td>{dateText(r.oldestDueDate)}</td>
+                    <td>{dateText(r.oldestDueDate)}{r.items.some(x=>x.dueDate===data.today)&&<small className="danger-text"><b>BUGÜN ÖDEME BEKLENİYOR</b></small>}</td>
                     <td><button type="button" className="mini-btn" aria-expanded={openId === r.id}>{openId === r.id ? "Gizle" : "Ayrıntı"}</button></td>
                   </tr>
                   {openId === r.id && (
@@ -91,7 +93,7 @@ export function UnbackedReport() {
                           <div className="compact-list">
                             {r.items.map((x, i) => (
                               <div key={i}>
-                                <span><b><NavLink to={`/satislar/${x.saleId}`}>{x.saleNumber}</NavLink> · {paymentMethodLabels[x.paymentType] || x.paymentType}</b><small>{x.instrumentNumber ? `${x.instrumentNumber} · teslim alınmadı · ` : ""}Vade {dateText(x.dueDate)}{x.overdue ? " · vadesi geçti" : ""}</small></span>
+                                <span><b><NavLink to={`/satislar/${x.saleId}`}>{x.saleNumber}</NavLink> · {paymentMethodLabels[x.paymentType] || x.paymentType}</b><small>{x.instrumentNumber ? `${x.instrumentNumber} · teslim alınmadı · ` : ""}Vade {dateText(x.dueDate)}{x.dueDate===data.today?" · BUGÜN TAHSİLAT BEKLENİYOR":""}{x.overdue ? " · vadesi geçti" : ""}</small></span>
                                 <strong className={x.overdue ? "danger-text" : ""}>{money(x.remaining, x.currency)}{x.currency !== "TRY" && <small>{money(x.tryAmount)}</small>}</strong>
                               </div>
                             ))}

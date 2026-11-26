@@ -10,7 +10,7 @@ export type AdvanceReceipt = {
 };
 export type OpeningBalance = { date: string; currency: string; exchangeRate: number; amount: number; tryAmount: number } | null;
 
-const methodLabels: Record<string, string> = { CASH: "Nakit", BANK_TRANSFER: "Havale / EFT", CHECK: "Çek" };
+const methodLabels: Record<string, string> = { CREDIT_CARD: "Kredi kartı", CASH: "Nakit", BANK_TRANSFER: "Havale / EFT", CHECK: "Çek" };
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Istanbul" }).format(new Date());
 const dateText = (iso: string) => iso.slice(0, 10).split("-").reverse().join(".");
 
@@ -25,7 +25,7 @@ export function AdvanceCorrections({ customerId, receipts, opening, canEdit, onS
   const [form, setForm] = useState({ amount: 0, method: "BANK_TRANSFER", date: today(), reference: "", note: "", reason: "", side: "ADVANCE" as "ADVANCE" | "DEBT" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const editable = receipts.filter((r) => r.method !== "CHECK");
+  const editable = receipts.filter((r) => !["CHECK","PROMISSORY_NOTE"].includes(r.method));
   if (!opening && !editable.length) return null;
 
   const startReceipt = (r: AdvanceReceipt) => {
@@ -38,6 +38,12 @@ export function AdvanceCorrections({ customerId, receipts, opening, canEdit, onS
     setForm({ amount: Math.abs(opening.amount), method: "BANK_TRANSFER", date: today(), reference: "", note: "", reason: "", side: opening.amount > 0 ? "DEBT" : "ADVANCE" });
   };
   const save = async (r?: AdvanceReceipt) => {
+    if(busy)return;
+    const oldAmount=r?r.amount:opening?.amount||0;
+    const newAmount=r?form.amount:form.side==="DEBT"?form.amount:-form.amount;
+    const currency=r?r.currency:opening?.currency||"TRY";
+    const describe=(amount:number)=>`${money(Math.abs(amount),currency)}${r?"":amount>0?" borç":amount<0?" avans":" (kapalı)"}`;
+    if(!window.confirm(`Bu tutar değişikliğini kaydetmek istediğinize emin misiniz?\n\nKayıt: ${r?.number||"Açılış bakiyesi"}\nEski tutar: ${describe(oldAmount)}\nYeni tutar: ${describe(newAmount)}\nNeden: ${form.reason}\n\nCari bakiyesi düzeltilecek; eski kayıtlar korunacaktır.`))return;
     setBusy(true); setError("");
     try {
       const result = r
@@ -74,7 +80,7 @@ export function AdvanceCorrections({ customerId, receipts, opening, canEdit, onS
           </label>
         )}
         <label className="field"><span>Doğru tutar ({r ? r.currency : opening?.currency})</span><MoneyInput currency={r ? r.currency : opening?.currency || "TRY"} value={form.amount} onChange={(amount) => setForm({ ...form, amount })} /></label>
-        {r && <label className="field"><span>Ödeme şekli</span><select value={form.method} onChange={(e) => setForm({ ...form, method: e.target.value })}><option value="BANK_TRANSFER">Havale / EFT</option><option value="CASH">Nakit</option></select></label>}
+        {r && <label className="field"><span>Ödeme şekli</span><select value={form.method} onChange={(e) => setForm({ ...form, method: e.target.value })}><option value="BANK_TRANSFER">Havale / EFT</option><option value="CREDIT_CARD">Kredi kartı</option><option value="CASH">Nakit</option></select></label>}
         <label className="field"><span>{r ? "Ödeme tarihi" : "Düzeltme tarihi"}</span><input type="date" required max={today()} value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} /></label>
         {r && <label className="field"><span>Dekont / referans</span><input maxLength={100} value={form.reference} onChange={(e) => setForm({ ...form, reference: e.target.value })} /></label>}
         <label className="field wide"><span>Düzeltme nedeni *</span><input required minLength={3} maxLength={300} value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} placeholder="Örn. Tutar yanlış girilmiş, dekontta 250.000 TL" /></label>
