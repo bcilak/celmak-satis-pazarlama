@@ -274,7 +274,7 @@ export function SalePrint() {
   const vatRates = Array.from(new Set(data.items.map((x) => x.vatRate))).sort((a, b) => a - b);
   const vatLabel = vatRates.length === 1 ? `% ${vatRates[0]} KDV` : `KDV (${vatRates.map((r) => `%${r}`).join(", ")})`;
   const approved = s.status === "APPROVED" || s.status === "COMPLETED";
-  const installments = data.schedule.filter((x) => x.sequenceNo > 0);
+  const installments = data.schedule.filter((x) => x.sequenceNo > 0).sort((a, b) => a.sequenceNo - b.sequenceNo);
   const method = paymentMethodLabels[s.paymentMethod] || s.paymentMethod;
   const blankRows = Math.max(0, ORDER_FORM_ROWS - data.items.length);
   return (
@@ -334,10 +334,9 @@ export function SalePrint() {
                 <b>{method}{s.paymentMethod === "CREDIT_CARD" && s.cardInstallments && s.cardInstallments > 1 ? ` · ${s.cardInstallments} taksit` : ""}</b>
                 {s.downPayment > 0 && <span>Peşinat: {money(s.downPayment, cur)}</span>}
                 {s.advanceAmount > 0 && <span>Avanstan mahsup: {money(s.advanceAmount, cur)}</span>}
-                {installments.slice(0, 6).map((row) => (
-                  <span key={row.sequenceNo}>{row.sequenceNo}. vade {shortDate(row.dueDate)} · {paymentMethodLabels[row.paymentType] || row.paymentType} · {money(row.amount, row.currency)}</span>
+                {installments.map((row) => (
+                  <span key={row.id}>{row.sequenceNo}. vade tarihi: {shortDate(row.dueDate)} · {paymentMethodLabels[row.paymentType] || row.paymentType} · {money(row.amount, row.currency)}</span>
                 ))}
-                {installments.length > 6 && <span>+ {installments.length - 6} vade daha (toplam {money(installments.reduce((t, x) => t + x.amount, 0), cur)})</span>}
                 {cur !== "TRY" && <span>Döviz: {cur} · Kur {qty(s.exchangeRate)} · TL karşılığı {money(s.grandTotal * s.exchangeRate)}</span>}
                 {s.note && <span className="of-note">Not: {s.note}</span>}
                 {data.amendments?.length ? <span className="of-note">Revize edildi: {data.amendments.map((a) => `${a.number} (${shortDate(a.amendmentDate)})`).join(", ")}</span> : null}
