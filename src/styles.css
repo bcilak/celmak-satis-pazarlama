@@ -555,3 +555,51 @@ button.metric { width: 100%; }
 #sevkiyat-listesi, #rapor-detaylari, #cari-detay-sekmeleri { scroll-margin-top: 24px; }
 
 .finance-facts>button { background: transparent; border: 0; border-right: 1px solid var(--line); }
+
+.payment-method-grid{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}
+.payment-method{position:relative;display:flex;border:1px solid #d8d8df;border-radius:10px;background:#fff;overflow:hidden}
+.payment-method.selected{border-color:#ed0033;background:#fff1f4;box-shadow:0 0 0 1px #ed0033}
+.payment-method button{border:0;background:transparent;padding:14px 18px;color:#25262c;font:inherit;font-weight:600;cursor:pointer}
+.payment-method button:focus-visible{outline:2px solid #ed0033;outline-offset:-3px}
+.payment-method .payment-method-remove{padding:4px 7px;align-self:flex-start;color:#b40029;min-width:28px;min-height:28px}
+.payment-method button:disabled{opacity:.5;cursor:not-allowed}
+.payment-type-plan{border:1px solid #e4dfe1;border-radius:10px;padding:14px;margin:12px 0}
+.payment-type-plan h4{margin:0 0 10px}
+
+/* Corporate shipment document: content grows naturally across A4 pages. */
+.print-error:empty{display:none}.print-error{max-width:860px;margin:0 auto 16px;color:#a10024}
+.corporate-doc-brand{display:flex;flex-direction:column;align-items:flex-start;gap:14px;min-width:0}
+.corporate-doc-brand img{display:block;width:250px;max-width:100%;height:auto;object-fit:contain}
+.doc-company-details{display:grid;gap:3px;font-size:10px;line-height:1.4;color:#25252a}
+.corporate-doc-brand .doc-company-details b{font:700 10px Arial,sans-serif;letter-spacing:0}
+.shipment-document .doc-header{border-bottom:2px solid #ed0033;break-inside:avoid}
+.shipment-document .doc-title{flex-shrink:0;max-width:45%;overflow-wrap:anywhere}
+.shipment-document .doc-parties{break-inside:avoid}
+.shipment-document .doc-parties>div{overflow-wrap:anywhere}
+.shipment-document .doc-table{table-layout:fixed}
+.shipment-document .doc-table th:nth-child(1){width:7%}
+.shipment-document .doc-table th:nth-child(2){width:49%}
+.shipment-document .doc-table th:nth-child(3){width:23%}
+.shipment-document .doc-table th:nth-child(4){width:21%}
+.shipment-document .doc-table td{overflow-wrap:anywhere;white-space:normal}
+.shipment-document .doc-signatures{margin-top:80px;gap:24px;break-inside:avoid}
+.shipment-document .doc-signatures div{display:flex;flex-direction:column;gap:9px;overflow-wrap:anywhere;min-width:0}
+.shipment-document .doc-signatures b{font-size:10px;letter-spacing:.6px}
+.shipment-document .doc-signatures strong{font-size:12px;color:#1d1a1a}
+.shipment-status-notice{border:1px solid #d40030;padding:10px;color:#a00024;background:#fff5f7;break-inside:avoid}
+@media screen and (max-width:700px){.shipment-document .doc-title{max-width:100%}.shipment-document .doc-signatures{gap:12px}}
+@media print{
+  .shipment-document .doc-header{flex-direction:row;gap:20px}
+  .shipment-document .doc-parties{grid-template-columns:1fr 1fr}
+  .shipment-document .doc-title{text-align:right;max-width:42%}
+  .shipment-document .doc-title p{justify-content:flex-end}
+  .shipment-document .corporate-doc-brand img{width:60mm}
+  .shipment-document .doc-table thead{display:table-header-group}
+  .shipment-document .doc-table tr{break-inside:avoid;page-break-inside:avoid}
+  .shipment-document .doc-note{overflow-wrap:anywhere}
+  .shipment-document .doc-signatures{page-break-inside:avoid;margin-top:22mm}
+}
+
+.permission-fields{border:0;padding:0;margin:0;min-width:0}
+
+.audit-email{display:block;overflow-wrap:anywhere;font-size:12px;color:var(--muted,#667085)}

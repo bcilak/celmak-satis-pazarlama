@@ -1,4 +1,4 @@
-export async function api<T>(path:string, options?:RequestInit):Promise<T> {
+async function request(path:string, options?:RequestInit):Promise<Response> {
   const baseUrl = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
   let response: Response
   try {
@@ -8,8 +8,19 @@ export async function api<T>(path:string, options?:RequestInit):Promise<T> {
     throw new Error('Sunucuya bağlanılamadı. Bağlantınızı kontrol edip yeniden deneyin. Kaydetme işlemi yaptıysanız tekrar göndermeden önce kaydın oluşup oluşmadığını kontrol edin.', { cause: error })
   }
   if(response.status===401&&!path.startsWith('/auth/'))window.dispatchEvent(new Event('celmak-session-expired'))
-  let data: {message?:string}
-  try { data=await response.json() } catch { throw new Error(`Sunucudan beklenmeyen yanıt alındı (${response.status}). Lütfen yeniden deneyin.`) }
-  if(!response.ok)throw new Error(data.message||'İşlem tamamlanamadı.')
-  return data as T
+  if(!response.ok){
+    let data:{message?:string};
+    try{data=await response.json();}catch{throw new Error(`Sunucudan beklenmeyen yanıt alındı (${response.status}). Lütfen yeniden deneyin.`);}
+    throw new Error(data.message||"İşlem tamamlanamadı.");
+  }
+  return response;
+}
+export async function api<T>(path:string, options?:RequestInit):Promise<T> {
+  const response=await request(path,options);
+  try{return await response.json() as T;}catch{throw new Error(`Sunucudan beklenmeyen yanıt alındı (${response.status}). Lütfen yeniden deneyin.`);}
+}
+export async function apiFile(path:string,options?:RequestInit):Promise<Blob> {
+  const response=await request(path,options);
+  if(!response.headers.get("content-type")?.includes("text/csv"))throw new Error("CSV dosyası alınamadı; tekrar deneyin.");
+  return response.blob();
 }

@@ -402,6 +402,10 @@ export function migrate() {
     created_by INTEGER NOT NULL REFERENCES users(id),
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   )`)
+  // Snapshot identity for new audit events without rewriting immutable historical rows.
+  addColumn('audit_logs', 'actor_name', 'TEXT')
+  addColumn('audit_logs', 'actor_email', 'TEXT')
+  db.exec('CREATE INDEX IF NOT EXISTS account_transactions_reversal_idx ON account_transactions(reversal_of_id)')
   addColumn('check_advances', 'request_hash', 'TEXT')
   addColumn('negotiable_instruments', 'check_advance_id', 'INTEGER REFERENCES check_advances(id)')
 
@@ -691,9 +695,10 @@ function ensureSecurityAndLedger(){
   })
 }
 
-export function audit(actorId: number, action: string, entityType: string, entityId: string | number, oldValue: unknown, newValue: unknown, ip: string | undefined, correlationId: string) {
+export function audit(actorId: number, action: string, entityType: string, entityId: string | number, oldValue: unknown, newValue: unknown, ip: string | undefined, correlationId: string, actorIdentity?:{name:string;email:string}) {
+  const actor=actorIdentity??db.prepare("SELECT name,email FROM users WHERE id=?").get(actorId) as {name:string;email:string}|undefined;
   db.prepare(`INSERT INTO audit_logs
-    (actor_id, action, entity_type, entity_id, old_value, new_value, ip_address, correlation_id)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-    .run(actorId, action, entityType, String(entityId), oldValue ? JSON.stringify(oldValue) : null, newValue ? JSON.stringify(newValue) : null, ip ?? null, correlationId)
+    (actor_id, action, entity_type, entity_id, old_value, new_value, ip_address, correlation_id, actor_name, actor_email)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)` )
+    .run(actorId, action, entityType, String(entityId), oldValue ? JSON.stringify(oldValue) : null, newValue ? JSON.stringify(newValue) : null, ip ?? null, correlationId, actor?.name??null, actor?.email??null)
 }

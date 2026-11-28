@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { businessToday as today } from "./businessDate";
+import { useRef, useState } from "react";
 import { Pencil, Undo2 } from "lucide-react";
 import { api } from "./api";
 import { MoneyInput } from "./OrderTools";
@@ -11,7 +12,7 @@ export type AdvanceReceipt = {
 export type OpeningBalance = { date: string; currency: string; exchangeRate: number; amount: number; tryAmount: number } | null;
 
 const methodLabels: Record<string, string> = { CREDIT_CARD: "Kredi kartı", CASH: "Nakit", BANK_TRANSFER: "Havale / EFT", CHECK: "Çek" };
-const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Istanbul" }).format(new Date());
+
 const dateText = (iso: string) => iso.slice(0, 10).split("-").reverse().join(".");
 
 /**
@@ -24,6 +25,8 @@ export function AdvanceCorrections({ customerId, receipts, opening, canEdit, onS
   const [editing, setEditing] = useState<string | null>(null);
   const [form, setForm] = useState({ amount: 0, method: "BANK_TRANSFER", date: today(), reference: "", note: "", reason: "", side: "ADVANCE" as "ADVANCE" | "DEBT" });
   const [busy, setBusy] = useState(false);
+  const mutationLock=useRef(false);
+  const [openingBase,setOpeningBase]=useState<number|null>(null);
   const [error, setError] = useState("");
   const editable = receipts.filter((r) => !["CHECK","PROMISSORY_NOTE"].includes(r.method));
   if (!opening && !editable.length) return null;
@@ -34,38 +37,41 @@ export function AdvanceCorrections({ customerId, receipts, opening, canEdit, onS
   };
   const startOpening = () => {
     if (!opening) return;
-    setEditing("opening"); setError("");
+    setEditing("opening"); setError("");setOpeningBase(opening.amount);
     setForm({ amount: Math.abs(opening.amount), method: "BANK_TRANSFER", date: today(), reference: "", note: "", reason: "", side: opening.amount > 0 ? "DEBT" : "ADVANCE" });
   };
   const save = async (r?: AdvanceReceipt) => {
-    if(busy)return;
-    const oldAmount=r?r.amount:opening?.amount||0;
+    if(mutationLock.current||!canEdit)return;
+    const oldAmount=r?r.amount:(openingBase??opening?.amount??0);
     const newAmount=r?form.amount:form.side==="DEBT"?form.amount:-form.amount;
     const currency=r?r.currency:opening?.currency||"TRY";
     const describe=(amount:number)=>`${money(Math.abs(amount),currency)}${r?"":amount>0?" borç":amount<0?" avans":" (kapalı)"}`;
     if(!window.confirm(`Bu tutar değişikliğini kaydetmek istediğinize emin misiniz?\n\nKayıt: ${r?.number||"Açılış bakiyesi"}\nEski tutar: ${describe(oldAmount)}\nYeni tutar: ${describe(newAmount)}\nNeden: ${form.reason}\n\nCari bakiyesi düzeltilecek; eski kayıtlar korunacaktır.`))return;
-    setBusy(true); setError("");
+    mutationLock.current=true;setBusy(true); setError("");
     try {
       const result = r
         ? await api<{ message: string }>(`/receipts/${r.id}`, { method: "PUT", body: JSON.stringify({ method: form.method, receiptDate: form.date, amount: form.amount, exchangeRate: r.exchangeRate, reference: form.reference || undefined, note: form.note || undefined, reason: form.reason }) })
-        : await api<{ message: string }>(`/customers/${customerId}/opening-balance`, { method: "PUT", body: JSON.stringify({ amount: form.side === "DEBT" ? form.amount : -form.amount, date: form.date, reason: form.reason }) });
+        : await api<{ message: string }>(`/customers/${customerId}/opening-balance`, { method: "PUT", body: JSON.stringify({ expectedAmount:openingBase??opening?.amount, amount: form.side === "DEBT" ? form.amount : -form.amount, date: form.date, reason: form.reason }) });
       setEditing(null);
       onSaved(result.message);
     } catch (e) {
       setError((e as Error).message);
     } finally {
-      setBusy(false);
+      mutationLock.current=false;setBusy(false);
     }
   };
   const cancelReceipt = async (r: AdvanceReceipt) => {
+    if(mutationLock.current||!canEdit)return;
     const reason = prompt(`${r.number} (${money(r.amount, r.currency)}) iptal edilsin mi? Kayıt ters kayıtla kapanır. İptal nedenini yazın:`);
-    if (!reason || reason.trim().length < 3) return;
+    if(reason===null)return;
+    if(reason.trim().length<3){setError("İptal nedeni en az 3 karakter olmalıdır.");return;}
+    mutationLock.current=true;setBusy(true);setError("");
     try {
       const result = await api<{ message: string }>(`/receipts/${r.id}/reverse`, { method: "POST", body: JSON.stringify({ reason: reason.trim() }) });
       onSaved(result.message);
     } catch (e) {
       setError((e as Error).message);
-    }
+    } finally {mutationLock.current=false;setBusy(false);}
   };
 
   const editor = (r?: AdvanceReceipt) => (
@@ -104,7 +110,7 @@ export function AdvanceCorrections({ customerId, receipts, opening, canEdit, onS
           <div className="advance-entry">
             <span><b>Açılış bakiyesi (devir)</b><small>{dateText(opening.date)} · {opening.amount < 0 ? "Avans" : opening.amount > 0 ? "Borç" : "Kapandı"}</small></span>
             <strong>{money(Math.abs(opening.amount), opening.currency)}{opening.currency !== "TRY" && <small>{money(Math.abs(opening.tryAmount))}</small>}</strong>
-            {canEdit && editing !== "opening" && <button type="button" className="mini-btn" onClick={startOpening}><Pencil /> Düzelt</button>}
+            {canEdit && editing !== "opening" && <button type="button" className="mini-btn" disabled={busy} onClick={startOpening}><Pencil /> Düzelt</button>}
             {editing === "opening" && editor()}
           </div>
         )}
@@ -112,7 +118,7 @@ export function AdvanceCorrections({ customerId, receipts, opening, canEdit, onS
           <div className="advance-entry" key={r.id}>
             <span><b>{r.number} · {methodLabels[r.method] || r.method}</b><small>{dateText(r.receiptDate)}{r.reference ? ` · ${r.reference}` : ""}{r.note ? ` · ${r.note}` : ""}{r.createdBy ? ` · ${r.createdBy}` : ""}</small></span>
             <strong>{money(r.amount, r.currency)}{r.currency !== "TRY" && <small>{money(r.tryAmount)}</small>}</strong>
-            {canEdit && editing !== `r-${r.id}` && <span className="head-actions"><button type="button" className="mini-btn" onClick={() => startReceipt(r)}><Pencil /> Düzelt</button><button type="button" className="mini-btn" onClick={() => cancelReceipt(r)}><Undo2 /> İptal et</button></span>}
+            {canEdit && editing !== `r-${r.id}` && <span className="head-actions"><button type="button" className="mini-btn" disabled={busy} onClick={() => startReceipt(r)}><Pencil /> Düzelt</button><button type="button" className="mini-btn" disabled={busy} onClick={() => cancelReceipt(r)}><Undo2 /> İptal et</button></span>}
             {editing === `r-${r.id}` && editor(r)}
           </div>
         ))}

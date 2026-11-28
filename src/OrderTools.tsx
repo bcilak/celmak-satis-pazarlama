@@ -1,7 +1,14 @@
+import { returnTotal } from "./returnMath";
+import { useRemoteResource } from "./useRemoteResource";
+import { ListLoadStatus } from "./ListLoadStatus";
+import { businessToday as todayIso } from "./businessDate";
+import { ShipmentForm, type ShipmentDoc } from "./ShipmentForm";
+import { PaymentMethods } from "./PaymentMethods";
+import { addPaymentMethod, removePaymentMethod, distributedPaymentTypes } from "./paymentSelection";
 import { useUnsavedChanges } from "./useUnsavedChanges";
 import { UnsavedChangesDialog } from "./UnsavedChangesDialog";
 import { RevisionRequests, type RevisionRequest } from "./RevisionReview";
-import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, ChartColumn, PencilLine, Pencil, Plus, Printer, StickyNote, TriangleAlert, Undo2, X } from "lucide-react";
 import { api } from "./api";
@@ -24,7 +31,7 @@ const shortDate = (value?: string | null) => {
   return new Intl.DateTimeFormat("tr-TR", { day: "2-digit", month: "2-digit", year: "numeric" }).format(date);
 };
 // Bugün Türkiye saatine göre (UTC gece yarısından önce bir gün geride kalmasın).
-const todayIso = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Istanbul" }).format(new Date());
+
 const qty = (value: number) => new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 2 }).format(value);
 
 /* ------------------------------------------------------------------ */
@@ -189,8 +196,26 @@ export function CustomerNoteEditor({ customerId, note, canEdit, onSaved }: { cus
 /* Yazdırma / PDF şablonları                                           */
 /* ------------------------------------------------------------------ */
 
-function PrintFrame({ title, fileName, children }: { title: string; fileName: string; children: ReactNode }) {
+function PrintFrame({ title, fileName, children, shipment = false }: { title: string; fileName: string; children: ReactNode; shipment?: boolean }) {
   const navigate = useNavigate();
+  const documentRef = useRef<HTMLElement>(null);
+  const printLock = useRef(false);
+  const [printing, setPrinting] = useState(false);
+  const [printError, setPrintError] = useState("");
+  const print = async () => {
+    if (printLock.current) return;
+    printLock.current = true; setPrinting(true); setPrintError("");
+    try {
+      await document.fonts.ready;
+      await Promise.all(Array.from(documentRef.current?.querySelectorAll("img") || []).map(async image => {
+        if (!image.complete || !image.naturalWidth) await image.decode();
+        if (!image.naturalWidth) throw new Error("Logo yüklenemedi.");
+      }));
+      window.print();
+    } catch {
+      setPrintError("Belge görselleri hazırlanamadı. Sayfayı yenileyip tekrar deneyin; logo eksik halde yazdırılmadı.");
+    } finally { printLock.current = false; setPrinting(false); }
+  };
   useEffect(() => {
     const previous = document.title;
     document.title = fileName; // Tarayıcı PDF dosya adını sayfa başlığından alır.
@@ -206,30 +231,11 @@ function PrintFrame({ title, fileName, children }: { title: string; fileName: st
           <b>{title}</b>
           <span>PDF almak için “Yazdır / PDF” düğmesine basın, açılan pencerede Hedef olarak “PDF olarak kaydet”i seçin.</span>
         </div>
-        <button type="button" className="primary-btn" onClick={() => window.print()}><Printer /> Yazdır / PDF</button>
+        <button type="button" className="primary-btn" disabled={printing} onClick={print}><Printer /> {printing ? "Belge hazırlanıyor…" : "Yazdır / PDF olarak kaydet"}</button>
       </div>
-      <article className="print-doc">{children}</article>
+      <p className="no-print print-error" role="alert">{printError}</p>
+      <article ref={documentRef} className={shipment ? "print-doc shipment-document" : "print-doc"}>{children}</article>
     </>
-  );
-}
-
-function DocHeader({ title, number, date, extra }: { title: string; number: string; date: string; extra?: ReactNode }) {
-  return (
-    <header className="doc-header">
-      <div className="doc-brand">
-        <span className="doc-mark">Ç</span>
-        <div>
-          <b>ÇELMAK</b>
-          <small>Tarım Makineleri</small>
-        </div>
-      </div>
-      <div className="doc-title">
-        <h1>{title}</h1>
-        <p><span>No</span><b>{number}</b></p>
-        <p><span>Tarih</span><b>{date}</b></p>
-        {extra}
-      </div>
-    </header>
   );
 }
 
@@ -241,7 +247,7 @@ type SaleDoc = {
     customerId: number; customerCode: string; customerName: string; customerTaxNumber?: string; customerTaxOffice?: string; customerPhone?: string; customerEmail?: string; customerCity?: string; customerDistrict?: string; customerAddress?: string;
     createdBy: string; approvalAssignee?: string;
   };
-  items: { id: number; productId: number; code: string; name: string; unit: string; model?: string; productGroup?: string; quantity: number; unitPrice: number; vatRate: number; lineTotal: number; shippedQuantity: number; returnedQuantity: number }[];
+  items: { id: number; productId: number; code: string; name: string; unit: string; model?: string; productGroup?: string; quantity: number; unitPrice: number; vatRate: number; lineTotal: number; shippedQuantity: number; deliveredQuantity?:number; returnedQuantity: number }[];
   schedule: { id: number; sequenceNo: number; paymentType: string; dueDate: string; amount: number; paidAmount: number; currency: string; status: string; instrumentId?: number | null; instrumentNumber?: string | null; instrumentStatus?: string | null }[];
   shipments: { id: number; number: string; status: string; plannedDate: string; actualDate?: string; dispatchNumber?: string; deliveryAddress?: string }[];
   returns: { id: number; number: string; returnDate: string; reason: string; subtotal: number; vatTotal: number; grandTotal: number; currency: string; createdBy: string; items: { quantity: number; lineTotal: number; name: string; code: string; unit: string }[] }[];
@@ -257,11 +263,23 @@ export function SalePrint() {
   const { id } = useParams();
   const [data, setData] = useState<SaleDoc | null>(null);
   const [error, setError] = useState("");
+  const [formName, setFormName] = useState("");
+  const [confirmedName, setConfirmedName] = useState("");
   useEffect(() => {
     api<SaleDoc>(`/sales/${id}/detail`).then(setData).catch((e) => setError(e.message));
   }, [id]);
   if (error) return <div className="error-box">{error}</div>;
   if (!data) return <div className="loading">Sipariş formu hazırlanıyor…</div>;
+  if (!confirmedName) return (
+    <section className="panel no-print">
+      <h1>Sipariş formunda hangi isim yer alsın?</h1>
+      <p>Formun altındaki isim alanına yazılacak kişiyi girin. Bu seçim siparişi sistemde oluşturan kullanıcı bilgisini değiştirmez.</p>
+      <form onSubmit={event => { event.preventDefault(); if (formName.trim()) setConfirmedName(formName.trim()); }}>
+        <label className="field"><span>Ad soyad</span><input autoFocus required maxLength={100} value={formName} onChange={event => setFormName(event.target.value)} placeholder="Formda yer alacak ad soyad" /></label>
+        <button className="primary-btn" disabled={!formName.trim()}>Sipariş formunu hazırla</button>
+      </form>
+    </section>
+  );
   const s = data.sale;
   const cur = s.currency;
   const remaining = Math.max(0, s.grandTotal - s.downPayment - s.advanceAmount);
@@ -279,6 +297,10 @@ export function SalePrint() {
   const blankRows = Math.max(0, ORDER_FORM_ROWS - data.items.length);
   return (
     <PrintFrame title={`${s.number} sipariş formu`} fileName={`${s.number} Siparis Formu`}>
+      <div className="no-print" style={{ marginBottom: 16 }}>
+        <span>Formdaki isim: <b>{confirmedName}</b> </span>
+        <button type="button" className="mini-btn" onClick={() => setConfirmedName("")}>İsmi değiştir</button>
+      </div>
       <div className="order-form">
         <header className="of-head">
           <img src={celmakLogo} alt="Çelmak Tarım Makinaları" />
@@ -343,7 +365,7 @@ export function SalePrint() {
               </td>
               <td>TOPLAM</td><td className="num"><b>{money(s.grandTotal, cur)}</b></td></tr>
             <tr className="of-tall"><td>BAKİYE:</td><td className="num">{money(remaining, cur)}</td></tr>
-            <tr><td rowSpan={3} className="center of-last">{s.createdBy.toLocaleUpperCase("tr-TR")}</td>
+            <tr><td rowSpan={3} className="center of-last">{confirmedName.toLocaleUpperCase("tr-TR")} </td>
               <td rowSpan={3} className="of-approval of-last"><b>MÜŞTERİ ONAYI:</b></td>
               <td>ARA TOPLAM</td><td className="num">{money(s.subtotal, cur)}</td></tr>
             <tr><td>{vatLabel}</td><td className="center">DAHİL <small>({money(s.vatTotal, cur)})</small></td></tr>
@@ -360,59 +382,19 @@ export function SalePrint() {
   );
 }
 
-type ShipmentDoc = {
-  shipment: { id?: number; number: string; status: string; plannedDate: string; actualDate?: string; deliveryAddress: string; vehiclePlate?: string; driverName?: string; dispatchNumber?: string; recipientName?: string; note?: string; saleNumber: string; customerName: string };
-  items: { code: string; name: string; unit: string; quantity: number }[];
-};
-
 export function ShipmentPrint() {
   const { id } = useParams();
   const [data, setData] = useState<ShipmentDoc | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
-    api<ShipmentDoc>(`/shipments/${id}`).then(setData).catch((e) => setError(e.message));
+    const controller = new AbortController();
+    api<ShipmentDoc>(`/shipments/${id}`, { signal: controller.signal }).then(result => { if (!controller.signal.aborted) { setError(""); setData(result); } }).catch(e => { if (!controller.signal.aborted) setError(e.message); });
+    return () => controller.abort();
   }, [id]);
   if (error) return <div className="error-box">{error}</div>;
-  if (!data) return <div className="loading">Sevk formu hazırlanıyor…</div>;
+  if (!data || Number(data.shipment.id) !== Number(id)) return <div className="loading">Sevk formu hazırlanıyor…</div>;
   const sh = data.shipment;
-  const total = data.items.reduce((sum, item) => sum + item.quantity, 0);
-  return (
-    <PrintFrame title={`${sh.number} sevk formu`} fileName={`${sh.number} Sevk Formu`}>
-      <DocHeader title="SEVK FORMU" number={sh.number} date={longDate(sh.actualDate || sh.plannedDate)} extra={<p><span>Sipariş</span><b>{sh.saleNumber}</b></p>} />
-      <section className="doc-parties">
-        <div>
-          <small>TESLİM ALACAK</small>
-          <b>{sh.customerName}</b>
-          <span>{sh.deliveryAddress}</span>
-          {sh.recipientName && <span>Teslim alan: {sh.recipientName}</span>}
-        </div>
-        <div>
-          <small>SEVK BİLGİSİ</small>
-          <span>Planlanan tarih: {longDate(sh.plannedDate)}</span>
-          {sh.actualDate && <span>Çıkış tarihi: {longDate(sh.actualDate)}</span>}
-          <span>Araç plakası: {sh.vehiclePlate || "—"}</span>
-          <span>Şoför: {sh.driverName || "—"}</span>
-          <span>İrsaliye no: {sh.dispatchNumber || "—"}</span>
-          <span>Durum: {statusLabels[sh.status] || sh.status}</span>
-        </div>
-      </section>
-      <table className="doc-table">
-        <thead><tr><th>#</th><th>Ürün</th><th>Kod</th><th className="num">Miktar</th></tr></thead>
-        <tbody>
-          {data.items.map((item, index) => (
-            <tr key={`${item.code}-${index}`}><td>{index + 1}</td><td><b>{item.name}</b></td><td>{item.code}</td><td className="num">{qty(item.quantity)} {item.unit}</td></tr>
-          ))}
-          <tr className="doc-total-row"><td colSpan={3}>Toplam</td><td className="num">{qty(total)}</td></tr>
-        </tbody>
-      </table>
-      {sh.note && <p className="doc-note"><b>Not:</b> {sh.note}</p>}
-      <section className="doc-signatures three">
-        <div><span>Teslim eden · Çelmak</span></div>
-        <div><span>Şoför</span></div>
-        <div><span>Teslim alan</span></div>
-      </section>
-    </PrintFrame>
-  );
+  return <PrintFrame title={`${sh.number} sevk formu`} fileName={`${sh.number} Sevk Formu`} shipment><ShipmentForm data={data}/></PrintFrame>;
 }
 
 /* ------------------------------------------------------------------ */
@@ -427,22 +409,13 @@ type ReportRow = {
 type Report = { from: string; to: string; includePending: boolean; rows: ReportRow[] };
 
 export function MachineReport() {
-  const [from, setFrom] = useState(`${new Date().getFullYear()}-01-01`);
+  const [from, setFrom] = useState(`${todayIso().slice(0,4)}-01-01`);
   const [to, setTo] = useState(todayIso());
   const [includePending, setIncludePending] = useState(false);
   const [dealersOnly, setDealersOnly] = useState(true);
   const [tab, setTab] = useState<"models" | "dealers">("models");
-  const [data, setData] = useState<Report | null>(null);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    if (!from || !to) return;
-    api<Report>(`/reports/machine-orders?from=${from}&to=${to}&includePending=${includePending}`)
-      .then((report) => {
-        setError("");
-        setData(report);
-      })
-      .catch((e) => setError(e.message));
-  }, [from, to, includePending]);
+  const dateError=!from||!to?"Başlangıç ve bitiş tarihini seçin.":from>to?"Başlangıç tarihi bitiş tarihinden sonra olamaz.":"";
+  const {data,error,loading,reload}=useRemoteResource<Report>(dateError?null:`/reports/machine-orders?from=${from}&to=${to}&includePending=${includePending}`);
   const rows = useMemo(() => data?.rows || [], [data]);
   const net = (row: { quantity: number; returnedQuantity: number }) => row.quantity - row.returnedQuantity;
 
@@ -491,20 +464,22 @@ export function MachineReport() {
           <h1>Makine sipariş raporu</h1>
           <p>Hangi modelden toplam kaç makine sipariş edildiğini ve hangi bayiye kaç adet gittiğini görün.</p>
         </div>
-        <button type="button" className="primary-btn no-print" onClick={() => window.print()}><Printer /> Yazdır / PDF</button>
+        <button type="button" className="primary-btn no-print" disabled={!data||!!dateError||loading} onClick={() => window.print()}><Printer /> Yazdır / PDF</button>
       </div>
       <div className="no-print"><ReportTabs /></div>
       <section className="panel report-filters no-print">
         <label className="field"><span>Başlangıç</span><input type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} /></label>
         <label className="field"><span>Bitiş</span><input type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} /></label>
         <label className="check-field"><input type="checkbox" checked={includePending} onChange={(e) => setIncludePending(e.target.checked)} /> Onay bekleyen siparişleri de say</label>
-        <small>Sipariş tarihine göre süzülür. İade edilen makineler toplamdan düşülür.</small>
+        <small>Sipariş tarihine göre süzülür. İadeler net adet ve tutardan düşülür. Teslim edilen adet brüttür; henüz planlanan sevkiyatlar teslim sayılmaz.</small>
       </section>
       <p className="print-only report-range">{longDate(from)} – {longDate(to)} · {includePending ? "Onaylı + onay bekleyen" : "Yalnızca onaylı"} siparişler</p>
-      {error && <div className="error-box">{error}</div>}
+      {dateError&&<p className="error-box" role="alert">{dateError}</p>}
+      <ListLoadStatus loading={loading} error={error} onRetry={reload}/>
+      {data&&<>
       <div className="metric-grid report-metrics">
         <button type="button" className="metric drill-card" onClick={()=>{setTab("dealers");setDealersOnly(false);document.getElementById("rapor-detaylari")?.scrollIntoView({behavior:"smooth"});}}><div><small>Toplam makine</small><strong>{qty(totalMachines)}</strong><p>İadeler düşülmüş net adet</p></div></button>
-        <button type="button" className="metric drill-card" onClick={()=>{setTab("dealers");setDealersOnly(false);document.getElementById("rapor-detaylari")?.scrollIntoView({behavior:"smooth"});}}><div><small>Sevk edilen</small><strong>{qty(totalShipped)}</strong><p>Sevk bekleyen: {qty(Math.max(0, rows.reduce((s, r) => s + r.quantity, 0) - totalShipped))}</p></div></button>
+        <button type="button" className="metric drill-card" onClick={()=>{setTab("dealers");setDealersOnly(false);document.getElementById("rapor-detaylari")?.scrollIntoView({behavior:"smooth"});}}><div><small>Teslim edilen (brüt)</small><strong>{qty(totalShipped)}</strong><p>Teslim bekleyen: {qty(Math.max(0, rows.reduce((s, r) => s + r.quantity, 0) - totalShipped))}</p></div></button>
         <button type="button" className="metric drill-card" onClick={()=>{setTab("models");setDealersOnly(false);document.getElementById("rapor-detaylari")?.scrollIntoView({behavior:"smooth"});}}><div><small>Model sayısı</small><strong>{modelCount}</strong><p>Sipariş alan farklı model</p></div></button>
         <button type="button" className="metric drill-card" onClick={()=>{setTab("dealers");setDealersOnly(true);document.getElementById("rapor-detaylari")?.scrollIntoView({behavior:"smooth"});}}><div><small>Bayi sayısı</small><strong>{dealerCount}</strong><p>Bu dönemde sipariş veren bayi</p></div></button>
       </div>
@@ -512,15 +487,16 @@ export function MachineReport() {
         <button className={tab === "models" ? "active" : ""} onClick={() => setTab("models")}>Model bazında toplam</button>
         <button className={tab === "dealers" ? "active" : ""} onClick={() => setTab("dealers")}>Bayi bazında dağılım</button>
       </div>
+      </>}
       {!data ? (
-        <div className="loading inline-loading">Rapor hazırlanıyor…</div>
+        <div className="info-note">{loading?"Rapor hazırlanıyor…":"Rapor için geçerli tarihleri seçip yeniden deneyin."}</div>
       ) : !rows.length ? (
         <section className="panel"><div className="empty-inline"><ChartColumn /><span>Seçilen tarih aralığında makine siparişi yok.</span></div></section>
       ) : tab === "models" ? (
         <section className="panel">
           <div className="table-wrap">
             <table className="report-table">
-              <thead><tr><th>Model</th><th className="num">Sipariş</th><th className="num">İade</th><th className="num">Net adet</th><th className="num">Sevk edilen</th><th className="num">Sevk bekleyen</th><th className="num">Cari sayısı</th></tr></thead>
+              <thead><tr><th>Model</th><th className="num">Sipariş</th><th className="num">İade</th><th className="num">Net adet</th><th className="num">Teslim edilen (brüt)</th><th className="num">Teslim bekleyen</th><th className="num">Cari sayısı</th></tr></thead>
               <tbody>
                 {modelGroups.map(({ group, products }) => (
                   <ReportGroup key={group} group={group} products={products} />
@@ -539,7 +515,7 @@ export function MachineReport() {
           {dealerBlocks.length ? (
             <div className="table-wrap">
               <table className="report-table">
-                <thead><tr><th>{dealersOnly ? "Bayi" : "Cari"} / model</th><th className="num">Sipariş</th><th className="num">İade</th><th className="num">Net adet</th><th className="num">Sevk edilen</th><th className="num">Tutar (TL)</th></tr></thead>
+                <thead><tr><th>{dealersOnly ? "Bayi" : "Cari"} / model</th><th className="num">Sipariş</th><th className="num">İade</th><th className="num">Net adet</th><th className="num">Teslim edilen (brüt)</th><th className="num">Net tutar (TL)</th></tr></thead>
                 <tbody>
                   {dealerBlocks.map((block) => (
                     <DealerBlock key={block.code} block={block} />
@@ -607,7 +583,7 @@ function DealerBlock({ block }: { block: { name: string; code: string; city?: st
 
 export function SaleReturnPanel({ data, canReturn, onDone }: { data: SaleDoc; canReturn: boolean; onDone: (message: string) => void }) {
   const s = data.sale;
-  const returnable = data.items.map((item) => ({ ...item, available: Math.max(0, Number((item.shippedQuantity - item.returnedQuantity).toFixed(4))) }));
+  const returnable = data.items.map((item) => ({ ...item, available: Math.max(0, Number(((item.deliveredQuantity||0) - item.returnedQuantity).toFixed(4))) }));
   const anyReturnable = returnable.some((item) => item.available > 0);
   const approved = ["APPROVED", "COMPLETED"].includes(s.status);
   const [open, setOpen] = useState(false);
@@ -617,7 +593,7 @@ export function SaleReturnPanel({ data, canReturn, onDone }: { data: SaleDoc; ca
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const selected = returnable.filter((item) => (quantities[item.id] || 0) > 0);
-  const refund = selected.reduce((sum, item) => sum + (item.lineTotal / item.quantity) * quantities[item.id], 0);
+  const refund = returnTotal(selected.map(item=>({lineTotal:item.lineTotal,quantity:item.quantity,returnQuantity:quantities[item.id]})));
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setBusy(true);
@@ -643,13 +619,13 @@ export function SaleReturnPanel({ data, canReturn, onDone }: { data: SaleDoc; ca
       <div className="panel-title">
         <h2>İadeler</h2>
         {canReturn && approved && !open && (
-          <button type="button" className="mini-btn" disabled={!anyReturnable} title={anyReturnable ? "" : "İade yalnızca sevk edilmiş ürünler için alınabilir."} onClick={() => setOpen(true)}>
+          <button type="button" className="mini-btn" disabled={!anyReturnable} title={anyReturnable ? "" : "İade yalnızca teslim edilmiş ürünler için alınabilir."} onClick={() => setOpen(true)}>
             <Undo2 /> İade al
           </button>
         )}
       </div>
       {approved && !anyReturnable && !data.returns.length && (
-        <p className="info-note pad">Bu siparişte iade alınabilecek ürün yok. İade yalnızca sevk edilmiş miktar için yapılabilir.</p>
+        <p className="info-note pad">Bu siparişte iade alınabilecek ürün yok. İade yalnızca teslim edilmiş miktar için yapılabilir.</p>
       )}
       {open && (
         <form className="return-form" onSubmit={submit}>
@@ -659,15 +635,15 @@ export function SaleReturnPanel({ data, canReturn, onDone }: { data: SaleDoc; ca
           </div>
           <div className="table-wrap">
             <table>
-              <thead><tr><th>Ürün</th><th className="num">Sevk edilen</th><th className="num">Önceki iade</th><th className="num">İade adedi</th></tr></thead>
+              <thead><tr><th>Ürün</th><th className="num">Teslim edilen</th><th className="num">Önceki iade</th><th className="num">İade adedi</th></tr></thead>
               <tbody>
                 {returnable.map((item) => (
                   <tr key={item.id}>
                     <td><b>{item.name}</b><small>{item.code}</small></td>
-                    <td className="num">{qty(item.shippedQuantity)}</td>
+                    <td className="num">{qty(item.deliveredQuantity||0)}</td>
                     <td className="num">{qty(item.returnedQuantity)}</td>
                     <td className="num">
-                      <input className="qty-input" type="number" min="0" max={item.available} step="1" disabled={!item.available} value={quantities[item.id] || ""} placeholder={item.available ? `en fazla ${qty(item.available)}` : "—"} onChange={(e) => setQuantities({ ...quantities, [item.id]: Math.min(item.available, Math.max(0, Number(e.target.value))) })} />
+                      <input className="qty-input" type="number" min="0" max={item.available} step="any" disabled={!item.available} value={quantities[item.id] || ""} placeholder={item.available ? `en fazla ${qty(item.available)}` : "—"} onChange={(e) => setQuantities({ ...quantities, [item.id]: Math.min(item.available, Math.max(0, Number(e.target.value))) })} />
                     </td>
                   </tr>
                 ))}
@@ -678,7 +654,7 @@ export function SaleReturnPanel({ data, canReturn, onDone }: { data: SaleDoc; ca
             <span>Cariye alacak olarak işlenecek tutar (KDV dahil)</span>
             <b>{money(refund, s.currency)}</b>
           </div>
-          <p className="info-note">İade onaylandığında tutar {s.customerName} carisine alacak olarak işlenir. Cari zaten ödediyse bu tutar avans olarak kalır; nakit iade gerekiyorsa Tahsilatlar ekranından yapılır.</p>
+          <p className="info-note">İade onaylandığında tutar {s.customerName} carisine alacak olarak işlenir. Cari zaten ödediyse bu tutar avans olarak kalır; bu işlem nakit ödeme yapmaz, cari alacak kaydı oluşturur.</p>
           {error && <div className="error-box">{error}</div>}
           <div className="head-actions">
             <button type="button" className="mini-btn" onClick={() => setOpen(false)} disabled={busy}>Vazgeç</button>
@@ -776,18 +752,18 @@ export function SaleAmendPanel({ data, canAmend, onDone }: { data: SaleDoc; canA
   const planTotal = Number(plan.reduce((t, x) => t + x.amount, 0).toFixed(2));
   const planMismatch = planMode === "REPLAN" && plan.length > 0 && Math.abs(planTotal - planTarget) > 0.01;
   const planInvalid = planMode === "REPLAN" && (planMismatch || plan.some((x) => x.amount <= 0 || !x.dueDate || x.dueDate < date) || (!plan.length && planTarget > 0.009 && !replaceable.length));
-  const distribute = (count: number, type?: string) => {
+  const distribute = (count: number) => {
     guard.markDirty();
-    const n = Math.max(1, Math.min(24, count));
+    const types=distributedPaymentTypes(plan,count);
+    const n=types.length;setPlanCount(n);
     const base = Math.floor((planTarget / n) * 100) / 100;
     const firstDue = plan[0]?.dueDate && plan[0].dueDate >= date ? plan[0].dueDate : addDays(date, 30);
     setPlan(Array.from({ length: n }, (_, i) => ({
-      paymentType: type || plan[i]?.paymentType || plan[0]?.paymentType || "CHECK",
+      paymentType: types[i],
       dueDate: plan[i]?.dueDate && plan[i].dueDate >= date && i < plan.length ? plan[i].dueDate : addDays(firstDue, 30 * i),
       amount: i === n - 1 ? Number((planTarget - base * i).toFixed(2)) : base,
     })));
   };
-  const setAllTypes = (type: string) => {guard.markDirty();setPlan((cur) => (cur.length ? cur.map((x) => ({ ...x, paymentType: type })) : [{ paymentType: type, dueDate: addDays(date, 30), amount: planTarget }]))};
   const patchPlan = (index: number, change: Partial<PlanRow>) => setPlan((cur) => cur.map((x, i) => (i === index ? { ...x, ...change } : x)));
   const changed = lines.some((l) => !l.original || l.quantity !== l.original.quantity || Math.abs(lineTotal(l) - l.original.lineTotal) >= 0.01 || l.vatRate !== data.items.find(x=>x.id===l.saleItemId)?.vatRate);
   const invalid = lines.find((l) => l.quantity < l.shipped || (l.quantity > 0 && l.unitPrice <= 0));
@@ -903,10 +879,9 @@ export function SaleAmendPanel({ data, canAmend, onDone }: { data: SaleDoc; canA
               {planTarget > 0.009 && (
                 <>
                   <div className="replan-tools">
-                    <span>Hepsini şuna çevir:</span>
-                    <div className="chip-filters">{["CASH", "CREDIT_CARD", "BANK_TRANSFER", "CHECK", "PROMISSORY_NOTE"].map((t) => <button type="button" key={t} className={plan.length > 0 && plan.every((x) => x.paymentType === t) ? "active" : ""} onClick={() => setAllTypes(t)}>{planTypeLabels[t]}</button>)}</div>
+                    <PaymentMethods selected={Array.from(new Set(plan.map(row=>row.paymentType)))} onAdd={type=>setPlan(rows=>addPaymentMethod(rows,type,addDays(date,30),Math.max(0,Number((planTarget-planTotal).toFixed(2)))))} onRemove={type=>setPlan(rows=>removePaymentMethod(rows,type))} disabled={plan.length>=24}/>
                     <label className="field"><span>Taksit sayısı</span><input type="number" min={1} max={24} value={planCount} onChange={(e) => setPlanCount(Number(e.target.value))} /></label>
-                    <button type="button" className="mini-btn" onClick={() => distribute(planCount)}>Tutarı eşit dağıt</button>
+                    <button type="button" className="mini-btn" onClick={() => distribute(planCount)}>Seçili yöntemleri koruyarak eşit dağıt</button>
                   </div>
                   <div className="replan-rows">
                     {plan.map((row, i) => (
@@ -918,7 +893,7 @@ export function SaleAmendPanel({ data, canAmend, onDone }: { data: SaleDoc; canA
                         <button type="button" className="mini-btn" title="Satırı sil" onClick={() => setPlan((cur) => cur.filter((_, j) => j !== i))}><X /></button>
                       </div>
                     ))}
-                    <button type="button" className="mini-btn" onClick={() => setPlan((cur) => [...cur, { paymentType: cur[cur.length - 1]?.paymentType || "CHECK", dueDate: addDays(cur[cur.length - 1]?.dueDate || date, 30), amount: Math.max(0, Number((planTarget - planTotal).toFixed(2))) }])}><Plus /> Vade ekle</button>
+                    <button type="button" className="mini-btn" disabled={plan.length>=24} onClick={() => setPlan((cur) => [...cur, { paymentType: cur[cur.length - 1]?.paymentType || "CHECK", dueDate: addDays(cur[cur.length - 1]?.dueDate || date, 30), amount: Math.max(0, Number((planTarget - planTotal).toFixed(2))) }])}><Plus /> Vade ekle</button>
                   </div>
                   <p className={planMismatch ? "danger-text" : "muted-note"}>Plan toplamı {money(planTotal, s.currency)}{planMismatch ? ` · ${money(Math.abs(planTarget - planTotal), s.currency)} ${planTotal < planTarget ? "eksik" : "fazla"}` : " · tutuyor"}{!plan.length ? " · plan boş: tutar açık cariye kalır" : ""}</p>
                   {plan.some((x) => x.dueDate < date) && <small className="danger-text replan-warning">Bazı vadeler revizyon tarihinden ({longDate(date)}) önce; bu satırlara yeni vade tarihi girin.</small>}

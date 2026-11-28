@@ -38,6 +38,8 @@ async function login(email){const r=await fetch(base+'/auth/login',{method:'POST
 try {
  for(let i=0;i<100&&!logs.includes('adresinde');i++)await new Promise(r=>setTimeout(r,100));
  assert.ok(logs.includes('adresinde'),logs);
+ // Isolated fixture matches the current selectable approval authority; no real users are changed.
+ if(inProcess) db.prepare("UPDATE users SET name=? WHERE id=2").run('Zafer Günday');
  const sales=await login('selin@celmak.com'),admin=await login('mehmet@celmak.com');
  const customer=await request(sales,'/customers','POST',{name:'Avans Test Cari',riskLimit:5000000},201);
  const customerId=customer.id;
@@ -95,9 +97,16 @@ try {
  // İade: sevk edilmeden iade alınamaz; sevk edilen miktar kadar iade cariye alacak işler.
  const cardItem=detail.items[0];
  await request(admin,`/sales/${card.id}/returns`,'POST',{returnDate:'2026-11-10',reason:'Sevk yokken iade',items:[{saleItemId:cardItem.id,quantity:1}]},400);
- await request(admin,'/shipments','POST',{saleId:card.id,plannedDate:'2026-11-09',deliveryAddress:'Test depo adresi',items:[{saleItemId:cardItem.id,quantity:1}]},201);
+ const cardShipment=await request(admin,'/shipments','POST',{saleId:card.id,plannedDate:'2026-11-09',deliveryAddress:'Test depo adresi',items:[{saleItemId:cardItem.id,quantity:1}]},201);
+ await request(admin,`/sales/${card.id}/returns`,'POST',{returnDate:'2026-11-10',reason:'Only planned',items:[{saleItemId:cardItem.id,quantity:1}]},400);
+ assert.equal((await request(sales,'/reports/machine-orders?from=2020-01-01&to=2099-12-31')).rows.find(r=>r.customerId===customerId&&r.productId===machine.id).shippedQuantity,0);
+ await request(admin,`/shipments/${cardShipment.id}/status`,'POST',{status:'DELIVERED',recipientName:'Test customer',actualDate:'2026-11-09'});
+ await request(admin,`/sales/${card.id}/returns`,'POST',{returnDate:'2026-11-08',reason:'Before delivery',items:[{saleItemId:cardItem.id,quantity:1}]},400);
+ await request(admin,`/sales/${card.id}/returns`,'POST',{returnDate:'2099-01-01',reason:'Future return',items:[{saleItemId:cardItem.id,quantity:1}]},400);
+
  await request(sales,`/sales/${card.id}/returns`,'POST',{returnDate:'2026-11-10',reason:'Yetkisiz iade',items:[{saleItemId:cardItem.id,quantity:1}]},403);
  const saleReturn=await request(admin,`/sales/${card.id}/returns`,'POST',{returnDate:'2026-11-10',reason:'Hasarlı teslim',items:[{saleItemId:cardItem.id,quantity:1}]},201);
+ await request(admin,`/sales/${card.id}/returns`,'POST',{returnDate:'2026-11-10',reason:'Tiny excess',items:[{saleItemId:cardItem.id,quantity:0.00001}]},400);
  assert.equal(saleReturn.grandTotal,110000);assert.equal(await balance(),-710000,'İade tutarı cariye alacak olarak işlenmeli');
  await request(admin,`/sales/${card.id}/returns`,'POST',{returnDate:'2026-11-10',reason:'İkinci iade',items:[{saleItemId:cardItem.id,quantity:1}]},400);
  detail=await request(admin,`/sales/${card.id}/detail`);assert.equal(detail.returns.length,1);assert.equal(detail.items[0].returnedQuantity,1);
@@ -105,7 +114,7 @@ try {
  // Makine raporu: iade edilen adet net toplamdan düşer.
  const report=await request(sales,'/reports/machine-orders?from=2020-01-01&to=2099-12-31');
  const machineRow=report.rows.find(r=>r.customerId===customerId&&r.productId===machine.id);
- assert.equal(machineRow.quantity,2);assert.equal(machineRow.returnedQuantity,1);assert.equal(machineRow.shippedQuantity,1);
+ assert.equal(machineRow.quantity,2);assert.equal(machineRow.returnedQuantity,1);assert.equal(machineRow.shippedQuantity,1);assert.equal(machineRow.tryTotal,110000);
 
  // Cari notu: oluştururken ve sonradan düzenlenebilir, listede görünür.
  const noted=await request(sales,'/customers','POST',{name:'Notlu Bayi',tags:['DEALER'],note:'Ayın 15inde öder'},201);

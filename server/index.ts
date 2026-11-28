@@ -1,3 +1,9 @@
+import { customerAccountTransactions } from "./customerAccount.ts";
+import { canReadCustomerHistory } from "../src/customerFinance.ts";
+import { normalizeSearch } from "../src/search.ts";
+import { remainingQuantity } from "./quantities.ts";
+import { makeCsv, type CsvCell } from "../src/csv.ts";
+import { accountActivity } from "./accountActivity.ts";
 import express, {
   type Request,
   type Response,
@@ -340,7 +346,7 @@ app.post("/api/auth/reset-password", (req, res) => {
     return res.status(400).json({ message: "Sıfırlama bilgileri geçersiz." });
   const row = db
     .prepare(
-      "SELECT * FROM password_reset_tokens WHERE token_hash=? AND used_at IS NULL AND expires_at>CURRENT_TIMESTAMP",
+      "SELECT * FROM password_reset_tokens WHERE token_hash=? AND used_at IS NULL AND expires_at>CURRENT_TIMESTAMP AND EXISTS(SELECT 1 FROM users u WHERE u.id=password_reset_tokens.user_id AND u.active=1)",
     )
     .get(tokenHash(parsed.data.token)) as
     { id: number; user_id: number } | undefined;
@@ -505,6 +511,7 @@ app.post("/api/auth/change-password", (req, res) => {
   const current = cookieToken(req);
   transaction(() => {
     db.prepare("UPDATE users SET password_hash=?,password_changed_at=CURRENT_TIMESTAMP,must_change_password=0 WHERE id=?").run(hashPassword(parsed.data.newPassword), req.user.id);
+    db.prepare("UPDATE password_reset_tokens SET used_at=CURRENT_TIMESTAMP WHERE user_id=? AND used_at IS NULL").run(req.user.id);
     // Bu oturum açık kalır, diğer cihazlardaki oturumlar kapatılır.
     db.prepare("UPDATE auth_sessions SET revoked_at=CURRENT_TIMESTAMP WHERE user_id=? AND revoked_at IS NULL AND token_hash<>?").run(req.user.id, current ? tokenHash(current) : "");
     audit(req.user.id, "PASSWORD_CHANGED", "user", req.user.id, null, { otherSessionsClosed: true }, req.ip, req.correlationId);
@@ -806,9 +813,11 @@ app.put("/api/admin/users/:id", allow("ADMIN"), (req, res) => {
       db.prepare("DELETE FROM user_permissions WHERE user_id=?").run(id);
       db.prepare("UPDATE users SET permissions_configured=0 WHERE id=?").run(id);
     }
-    if (!input.active || input.email !== previous.email)
+    if (!input.active || input.active!==Boolean(previous.active) || input.email !== previous.email || input.role !== previous.role) {
+      db.prepare("UPDATE password_reset_tokens SET used_at=CURRENT_TIMESTAMP WHERE user_id=? AND used_at IS NULL").run(id);
       db.prepare("UPDATE auth_sessions SET revoked_at=CURRENT_TIMESTAMP WHERE user_id=? AND revoked_at IS NULL").run(id);
-    audit(req.user.id, "USER_UPDATED", "user", id, previous, input, req.ip, req.correlationId);
+    }
+    audit(req.user.id, "USER_UPDATED", "user", id, previous, input, req.ip, req.correlationId, req.user);
   });
   res.json({ message: `${input.name} kullanıcısı güncellendi.${!input.active && previous.active ? " Hesap pasife alındı ve açık oturumları kapatıldı." : ""}` });
 });
@@ -822,13 +831,14 @@ app.post("/api/admin/users/:id/password", allow("ADMIN"), (req, res) => {
   if (!target) return res.status(404).json({ message: "Kullanıcı bulunamadı." });
   transaction(() => {
     db.prepare("UPDATE users SET password_hash=?,password_changed_at=CURRENT_TIMESTAMP,must_change_password=1 WHERE id=?").run(hashPassword(parsed.data.password), id);
+    db.prepare("UPDATE password_reset_tokens SET used_at=CURRENT_TIMESTAMP WHERE user_id=? AND used_at IS NULL").run(id);
     db.prepare("UPDATE auth_sessions SET revoked_at=CURRENT_TIMESTAMP WHERE user_id=? AND revoked_at IS NULL").run(id);
     audit(req.user.id, "USER_PASSWORD_RESET", "user", id, null, { by: req.user.id }, req.ip, req.correlationId);
   });
   res.json({ message: `${target.name} için geçici parola belirlendi. Açık oturumları kapatıldı; ilk girişte parolasını değiştirmesi istenecek.` });
 });
 app.put("/api/admin/users/:id/permissions",allow("ADMIN"),(req,res)=>{
-  const parsed=z.object({permissions:z.array(z.enum(permissionKeys)).max(permissionKeys.length)}).safeParse(req.body);
+  const parsed=z.object({permissions:z.array(z.enum(permissionKeys)).max(permissionKeys.length).transform(values=>Array.from(new Set(values)))}).safeParse(req.body);
   if(!parsed.success)return res.status(400).json({message:"Yetki seçimi geçersiz."});
   const target=db.prepare("SELECT id,name,role FROM users WHERE id=?").get(Number(req.params.id)) as {id:number;name:string;role:AppUser["role"]}|undefined;
   if(!target)return res.status(404).json({message:"Kullanıcı bulunamadı."});
@@ -1076,7 +1086,7 @@ app.get("/api/customers/:id", (req, res) => {
   const schedules = db
     .prepare(
       `SELECT ps.id,ps.sale_id saleId,s.number saleNumber,ps.sequence_no sequenceNo,ps.payment_type paymentType,
-    ps.due_date dueDate,ps.amount,ps.currency,ps.exchange_rate exchangeRate,ps.status FROM payment_schedules ps JOIN sales s ON s.id=ps.sale_id WHERE s.customer_id=? ORDER BY ps.due_date`,
+    ps.due_date dueDate,ps.amount,ps.paid_amount paidAmount,ROUND(MAX(0,ps.amount-ps.paid_amount),2) remainingAmount,s.status saleStatus,ps.currency,ps.exchange_rate exchangeRate,ps.status FROM payment_schedules ps JOIN sales s ON s.id=ps.sale_id WHERE s.customer_id=? ORDER BY ps.due_date`,
     )
     .all(id);
   const instruments = db
@@ -1260,6 +1270,31 @@ app.put("/api/customers/:id/note", allow("ADMIN", "SALES", "ACCOUNTING"), (req, 
   res.json({ message: "Cari notu kaydedildi." });
 });
 
+app.get("/api/account-activity", allow("ADMIN","SALES","ACCOUNTING","AUDITOR"), (req,res)=>{
+  if(req.user.role!=="ADMIN"&&!req.user.permissions?.includes("CUSTOMERS"))return res.status(403).json({message:"Cari hareketlerini görüntüleme yetkiniz bulunmuyor."});
+  const isoDate=z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value=>{const date=new Date(value+"T12:00:00Z");return !Number.isNaN(date.getTime())&&date.toISOString().slice(0,10)===value;});
+  const parsed=z.object({customerId:z.coerce.number().int().positive().optional(),from:isoDate.optional(),to:isoDate.optional(),kind:z.enum(["ALL","ACCOUNT","SHIPMENT","INSTRUMENT"]).optional(),method:z.enum(["ALL","CASH","CREDIT_CARD","BANK_TRANSFER","CHECK","PROMISSORY_NOTE","REFUND"]).optional(),search:z.string().max(100).optional(),format:z.enum(["CSV"]).optional(),page:z.coerce.number().int().min(1).max(1000000).default(1)}).safeParse(req.query);
+  if(!parsed.success)return res.status(400).json({message:"Hareket filtreleri geçersiz."});
+  if(parsed.data.from&&parsed.data.to&&parsed.data.from>parsed.data.to)return res.status(400).json({message:"Başlangıç tarihi bitiş tarihinden sonra olamaz."});
+  if(parsed.data.customerId&&!db.prepare("SELECT id FROM customers WHERE id=?").get(parsed.data.customerId))return res.status(404).json({message:"Cari bulunamadı."});
+  const report=accountActivity(db,parsed.data,parsed.data.format==="CSV");
+  if(parsed.data.format==="CSV"){
+    const fields=["date","customerCode","customerName","kind","description","method","debit","credit","runningBalance","saleNumber","shipmentNumber","instrumentNumber","quantity","unit","unitPrice","shipmentValue","currency","shipmentTryValue","status","createdBy","createdByEmail"];
+    const cell=(value:unknown):CsvCell=>value==null?null:typeof value==="number"||typeof value==="string"?value:String(value);
+    const csv=makeCsv(["Tarih","Cari kodu","Cari","Hareket türü","Açıklama","Ödeme yöntemi","Borç TL","Alacak TL","Cari bakiyesi TL","Sipariş","Sevkiyat","Evrak","Miktar","Birim","Sipariş birim fiyatı","Sevk değeri","Para birimi","Sevk değeri TL","Durum","İşlemi yapan","Güncel hesap e-postası"],report.rows.map(row=>fields.map(field=>cell(row[field]))));
+    res.setHeader("Content-Disposition",'attachment; filename="cari-hesap-sevkiyat-hareketleri.csv"');
+    return res.type("text/csv; charset=utf-8").send(csv);
+  }
+  res.json(report);
+});
+
+// A narrow, read-only customer history; this does not grant receipt creation or correction.
+app.get("/api/customers/:id/account-history",(req,res)=>{
+  if(!canReadCustomerHistory(req.user))return res.status(403).json({message:"Cari finansal geçmişini görüntüleme yetkiniz bulunmuyor."});
+  const id=Number(req.params.id);if(!db.prepare("SELECT id FROM customers WHERE id=?").get(id))return res.status(404).json({message:"Cari bulunamadı."});
+  res.json({transactions:customerAccountTransactions(db,id)});
+});
+
 app.get("/api/customers/:id/ledger", (req, res) => {
   const id = Number(req.params.id);
   const customer = db
@@ -1269,12 +1304,7 @@ app.get("/api/customers/:id/ledger", (req, res) => {
     .get(id);
   if (!customer)
     return res.status(404).json({ message: "Müşteri bulunamadı." });
-  const transactions = db
-    .prepare(
-      `SELECT at.id,at.transaction_type transactionType,at.transaction_date transactionDate,at.description,at.debit,at.credit,at.currency,at.foreign_amount foreignAmount,at.exchange_rate exchangeRate,at.source_type sourceType,at.source_id sourceId,at.reversal_of_id reversalOfId,u.name createdBy,
-    SUM(at.debit-at.credit) OVER (ORDER BY at.transaction_date,at.id) runningBalance FROM account_transactions at LEFT JOIN users u ON u.id=at.created_by WHERE at.customer_id=? ORDER BY at.transaction_date DESC,at.id DESC`,
-    )
-    .all(id);
+  const transactions=customerAccountTransactions(db,id);
   const reconciliations = db
     .prepare(
       "SELECT id,statement_date statementDate,system_balance systemBalance,declared_balance declaredBalance,difference,status,note,created_at createdAt FROM reconciliations WHERE customer_id=? ORDER BY id DESC",
@@ -1288,7 +1318,7 @@ app.get("/api/customers/:id/ledger", (req, res) => {
   const advanceReceipts=db.prepare(`SELECT r.id,r.number,r.method,r.receipt_date receiptDate,r.amount,r.currency,r.exchange_rate exchangeRate,r.try_amount tryAmount,r.reference,r.note,u.name createdBy
     FROM receipts r LEFT JOIN users u ON u.id=r.created_by WHERE r.customer_id=? AND r.status='COMPLETED' AND r.payment_schedule_id IS NULL ORDER BY r.receipt_date DESC,r.id DESC`).all(id);
   const opening=openingBalanceOf(id);
-  const receipts=db.prepare(`SELECT r.id,r.number,r.method,r.receipt_date receiptDate,r.amount,r.currency,r.exchange_rate exchangeRate,r.try_amount tryAmount,r.status,r.note,r.reference,r.payment_schedule_id paymentScheduleId,u.name createdBy FROM receipts r LEFT JOIN users u ON u.id=r.created_by WHERE r.customer_id=? ORDER BY r.receipt_date DESC,r.id DESC`).all(id);
+  const receipts=db.prepare(`SELECT r.id,r.number,r.method,r.receipt_date receiptDate,r.amount,r.currency,r.exchange_rate exchangeRate,r.try_amount tryAmount,r.status,r.note,r.reference,r.payment_schedule_id paymentScheduleId,u.name createdBy,u.email createdByEmail FROM receipts r LEFT JOIN users u ON u.id=r.created_by WHERE r.customer_id=? ORDER BY r.receipt_date DESC,r.id DESC`).all(id);
   res.json({ customer, transactions, reconciliations, schedules, advanceReceipts, opening, receipts });
 });
 
@@ -1499,7 +1529,8 @@ app.put("/api/receipts/:id", allow("ADMIN", "ACCOUNTING"), (req, res) => {
 
 // Açılış bakiyesi (devir) düzeltme: istenen yeni tutar ile mevcut tutar arasındaki fark ayrı satırla işlenir.
 const openingCorrectionSchema = z.object({
-  amount: z.number().finite(),
+  amount: z.number().finite().multipleOf(0.01),
+  expectedAmount: z.number().finite().multipleOf(0.01).optional(),
   date: z.string().date(),
   reason: z.string().trim().min(3).max(300),
 });
@@ -1510,6 +1541,7 @@ app.put("/api/customers/:id/opening-balance", allow("ADMIN", "ACCOUNTING"), (req
   const opening = openingBalanceOf(customerId);
   if (!opening) return res.status(404).json({ message: "Bu carinin açılış bakiyesi yok. Açılış bakiyesi Cariler ekranındaki aktarımla girilir." });
   const input = parsed.data;
+  if(input.expectedAmount!==undefined&&Math.abs(input.expectedAmount-opening.amount)>0.005)return res.status(409).json({message:"Açılış bakiyesi başka bir işlemle değişti. Sayfayı yenileyip güncel tutarı kontrol edin; değişikliğiniz kaydedilmedi."});
   if (input.date > istanbulToday()) return res.status(400).json({ message: "Düzeltme tarihi bugünden ileri olamaz." });
   const difference = Number((input.amount - opening.amount).toFixed(2));
   if (Math.abs(difference) < 0.01) return res.status(400).json({ message: "Tutar değişmedi." });
@@ -1830,13 +1862,18 @@ app.get("/api/sales", (_req, res) => {
   res.json(sales);
 });
 
-app.get("/api/approval-assignees", allow("SALES","ADMIN"), (req,res)=>res.json(db.prepare("SELECT id,name,email FROM users WHERE role='ADMIN' AND active=1 AND id<>? ORDER BY name").all(req.user.id)));
+// Only restrict the picker; keep users and historical approval assignments intact.
+export function selectableApprovalAssignees<T extends { name: string }>(users: T[]): T[] {
+  return users.filter(user => user.name.trim().replace(/\s+/g, " ").toLocaleLowerCase("tr-TR") === "zafer günday");
+}
+app.get("/api/approval-assignees", allow("SALES","ADMIN"), (req,res)=>res.json(selectableApprovalAssignees(db.prepare("SELECT id,name,email FROM users WHERE role='ADMIN' AND active=1 AND id<>? ORDER BY name").all(req.user.id) as {id:number;name:string;email:string}[])));
 
 app.get("/api/sales/:id/detail", (req,res)=>{
   const id=Number(req.params.id);const sale=db.prepare(`SELECT s.id,s.number,s.status,s.note,s.order_kind orderKind,s.advance_amount advanceAmount,s.approval_assignee_id approvalAssigneeId,s.instrument_type instrumentType,s.payment_method paymentMethod,s.card_installments cardInstallments,s.overpayment_amount overpaymentAmount,s.overpayment_policy overpaymentPolicy,s.shortfall_amount shortfallAmount,s.shortfall_policy shortfallPolicy,s.subtotal,s.vat_total vatTotal,s.grand_total grandTotal,s.down_payment downPayment,s.currency,s.exchange_rate exchangeRate,s.created_at createdAt,COALESCE(s.order_date,date(s.created_at)) orderDate,s.approved_at approvedAt,c.id customerId,c.code customerCode,c.name customerName,c.tax_number customerTaxNumber,c.tax_office customerTaxOffice,c.phone customerPhone,c.email customerEmail,c.city customerCity,c.district customerDistrict,c.address customerAddress,u.name createdBy,a.name approvalAssignee FROM sales s JOIN customers c ON c.id=s.customer_id JOIN users u ON u.id=s.created_by LEFT JOIN users a ON a.id=s.approval_assignee_id WHERE s.id=?`).get(id);
   if(!sale)return res.status(404).json({message:"Satış bulunamadı."});
   const items=db.prepare(`SELECT si.id,si.product_id productId,p.code,p.name,p.unit,p.manufacturer_model model,p.product_group productGroup,p.part_category partCategory,p.is_custom isCustom,si.quantity,si.unit_price unitPrice,si.vat_rate vatRate,si.line_total lineTotal,
     (SELECT COALESCE(SUM(shi.quantity),0) FROM shipment_items shi JOIN shipments sh ON sh.id=shi.shipment_id WHERE shi.sale_item_id=si.id AND sh.status<>'CANCELLED') shippedQuantity,
+    (SELECT COALESCE(SUM(shi.quantity),0) FROM shipment_items shi JOIN shipments sh ON sh.id=shi.shipment_id WHERE shi.sale_item_id=si.id AND sh.status='DELIVERED') deliveredQuantity,
     (SELECT COALESCE(SUM(ri.quantity),0) FROM sale_return_items ri WHERE ri.sale_item_id=si.id) returnedQuantity
     FROM sale_items si JOIN products p ON p.id=si.product_id WHERE si.sale_id=?`).all(id);
   const schedule=db.prepare(`SELECT ps.id,ps.sequence_no sequenceNo,ps.payment_type paymentType,ps.due_date dueDate,ps.amount,ps.paid_amount paidAmount,ps.currency,ps.status,n.id instrumentId,n.number instrumentNumber,n.status instrumentStatus FROM payment_schedules ps LEFT JOIN negotiable_instruments n ON n.payment_schedule_id=ps.id AND n.status<>'CANCELLED' WHERE ps.sale_id=? AND ps.status<>'CANCELLED' ORDER BY ps.sequence_no`).all(id);
@@ -2068,6 +2105,7 @@ const saleReturnSchema = z.object({
 app.post("/api/sales/:id/returns", allow("ADMIN"), (req, res) => {
   const parsed = saleReturnSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ message: "İade tarihi, nedeni ve en az bir ürün miktarı zorunludur." });
+  if(parsed.data.returnDate>istanbulToday())return res.status(400).json({message:"İade tarihi bugünden ileri olamaz."});
   const saleId = Number(req.params.id);
   const sale = db.prepare("SELECT id,number,status,customer_id customerId,currency,exchange_rate exchangeRate FROM sales WHERE id=?").get(saleId) as { id: number; number: string; status: string; customerId: number; currency: string; exchangeRate: number } | undefined;
   if (!sale) return res.status(404).json({ message: "Sipariş bulunamadı." });
@@ -2077,17 +2115,18 @@ app.post("/api/sales/:id/returns", allow("ADMIN"), (req, res) => {
     const result = transaction(() => {
       const lines = parsed.data.items.map(input => {
         const item = db.prepare(`SELECT si.id,si.product_id productId,si.quantity,si.vat_rate vatRate,si.line_total lineTotal,p.name,
-          (SELECT COALESCE(SUM(shi.quantity),0) FROM shipment_items shi JOIN shipments sh ON sh.id=shi.shipment_id WHERE shi.sale_item_id=si.id AND sh.status<>'CANCELLED') shipped,
+          (SELECT COALESCE(SUM(shi.quantity),0) FROM shipment_items shi JOIN shipments sh ON sh.id=shi.shipment_id WHERE shi.sale_item_id=si.id AND sh.status='DELIVERED' AND COALESCE(sh.actual_date,sh.planned_date)<=?) shipped,
           (SELECT COALESCE(SUM(ri.quantity),0) FROM sale_return_items ri WHERE ri.sale_item_id=si.id) returned
-          FROM sale_items si JOIN products p ON p.id=si.product_id WHERE si.id=? AND si.sale_id=?`).get(input.saleItemId, saleId) as { id: number; productId: number; quantity: number; vatRate: number; lineTotal: number; name: string; shipped: number; returned: number } | undefined;
+          FROM sale_items si JOIN products p ON p.id=si.product_id WHERE si.id=? AND si.sale_id=?`).get(parsed.data.returnDate, input.saleItemId, saleId) as { id: number; productId: number; quantity: number; vatRate: number; lineTotal: number; name: string; shipped: number; returned: number } | undefined;
         if (!item) throw new Error("İade edilecek ürün bu siparişte bulunamadı.");
-        const returnable = Number((item.shipped - item.returned).toFixed(4));
-        if (input.quantity > returnable + 0.0001) throw new Error(`${item.name}: en fazla ${returnable} adet iade alınabilir (sevk edilen miktar − önceki iadeler).`);
+        const returnable = remainingQuantity(item.shipped,item.returned);
+        if (input.quantity > returnable) throw new Error(`${item.name}: en fazla ${returnable} adet iade alınabilir (sevk edilen miktar − önceki iadeler).`);
         const lineTotal = Number((item.lineTotal / item.quantity * input.quantity).toFixed(2));
         const lineNet = Number((lineTotal / (1 + item.vatRate / 100)).toFixed(2));
         return { ...item, returnQuantity: input.quantity, lineTotal, lineNet };
       });
       const grandTotal = Number(lines.reduce((s, x) => s + x.lineTotal, 0).toFixed(2));
+      if(grandTotal<0.01)throw new Error("İade tutarı en az 0,01 olmalıdır.");
       const subtotal = Number(lines.reduce((s, x) => s + x.lineNet, 0).toFixed(2));
       const inserted = db.prepare(`INSERT INTO sale_returns (sale_id,customer_id,return_date,reason,subtotal,vat_total,grand_total,currency,exchange_rate,created_by) VALUES (?,?,?,?,?,?,?,?,?,?)`)
         .run(saleId, sale.customerId, parsed.data.returnDate, parsed.data.reason, subtotal, Number((grandTotal - subtotal).toFixed(2)), grandTotal, sale.currency, sale.exchangeRate, req.user.id);
@@ -2174,18 +2213,21 @@ app.delete("/api/reports/doubtful/:id",allow("ADMIN","ACCOUNTING","SALES"),(req,
   res.json({message:"Bilgi kaydı listeden çıkarıldı."});
 });
 
-app.get("/api/reports/machine-orders", (req, res) => {
-  const today = new Date().toISOString().slice(0, 10);
-  const from = typeof req.query.from === "string" && /^\d{4}-\d{2}-\d{2}$/.test(req.query.from) ? req.query.from : `${today.slice(0, 4)}-01-01`;
-  const to = typeof req.query.to === "string" && /^\d{4}-\d{2}-\d{2}$/.test(req.query.to) ? req.query.to : today;
+app.get("/api/reports/machine-orders", allow("ADMIN","SALES","ACCOUNTING","AUDITOR"), (req, res) => {
+  if(req.user.role!=="ADMIN"&&!req.user.permissions?.includes("SALES"))return res.status(403).json({message:"Sipariş raporunu görüntüleme yetkiniz bulunmuyor."});
+  const today=istanbulToday();
+  const parsed=z.object({from:z.string().date().optional(),to:z.string().date().optional(),includePending:z.enum(["true","false"]).optional()}).safeParse(req.query);
+  if(!parsed.success)return res.status(400).json({message:"Rapor tarihleri geçersiz."});
+  const from=parsed.data.from||`${today.slice(0,4)}-01-01`;const to=parsed.data.to||today;
+  if(from>to)return res.status(400).json({message:"Başlangıç tarihi bitiş tarihinden sonra olamaz."});
   const statuses = req.query.includePending === "true" ? ["APPROVED", "COMPLETED", "PENDING_APPROVAL"] : ["APPROVED", "COMPLETED"];
   const rows = db.prepare(`SELECT c.id customerId,c.code customerCode,c.name customerName,c.city customerCity,
       EXISTS(SELECT 1 FROM customer_tags ct WHERE ct.customer_id=c.id AND ct.tag='DEALER') isDealer,
       p.id productId,p.name productName,p.manufacturer_model model,p.product_group productGroup,p.product_subgroup productSubgroup,
       SUM(si.quantity) quantity,
       SUM((SELECT COALESCE(SUM(ri.quantity),0) FROM sale_return_items ri WHERE ri.sale_item_id=si.id)) returnedQuantity,
-      SUM((SELECT COALESCE(SUM(shi.quantity),0) FROM shipment_items shi JOIN shipments sh ON sh.id=shi.shipment_id WHERE shi.sale_item_id=si.id AND sh.status<>'CANCELLED')) shippedQuantity,
-      ROUND(SUM(si.line_total*s.exchange_rate),2) tryTotal,
+      SUM((SELECT COALESCE(SUM(shi.quantity),0) FROM shipment_items shi JOIN shipments sh ON sh.id=shi.shipment_id WHERE shi.sale_item_id=si.id AND sh.status='DELIVERED')) shippedQuantity,
+      ROUND(SUM((si.line_total-(SELECT COALESCE(SUM(ri.line_total),0) FROM sale_return_items ri WHERE ri.sale_item_id=si.id))*s.exchange_rate),2) tryTotal,
       COUNT(DISTINCT s.id) orderCount
     FROM sale_items si JOIN sales s ON s.id=si.sale_id JOIN products p ON p.id=si.product_id JOIN customers c ON c.id=s.customer_id
     WHERE p.part_category='MACHINE' AND s.status IN (${statuses.map(() => "?").join(",")}) AND COALESCE(s.order_date,date(s.created_at)) BETWEEN ? AND ?
@@ -2748,7 +2790,7 @@ app.get(
     FROM sales s JOIN customers c ON c.id=s.customer_id JOIN sale_items si ON si.sale_id=s.id
     WHERE s.status IN ('APPROVED','COMPLETED') GROUP BY s.id HAVING remainingQuantity>0 ORDER BY s.id DESC`,
       )
-      .all();
+      .all().map(row=>({...row,remainingQuantity:remainingQuantity(Number(row.soldQuantity),Number(row.soldQuantity)-Number(row.remainingQuantity))})).filter(row=>row.remainingQuantity>0);
     res.json(sales);
   },
 );
@@ -2770,7 +2812,7 @@ app.get(
     si.quantity-COALESCE((SELECT SUM(shi.quantity) FROM shipment_items shi JOIN shipments sh ON sh.id=shi.shipment_id WHERE shi.sale_item_id=si.id AND sh.status<>'CANCELLED'),0) remainingQuantity
     FROM sale_items si JOIN products p ON p.id=si.product_id WHERE si.sale_id=?`,
       )
-      .all(Number(req.params.id));
+      .all(Number(req.params.id)).map(row=>({...row,allocatedQuantity:Number(Number(row.allocatedQuantity).toPrecision(15)),remainingQuantity:remainingQuantity(Number(row.soldQuantity),Number(row.allocatedQuantity))}));
     res.json({ sale, items });
   },
 );
@@ -2798,6 +2840,8 @@ app.post("/api/shipments", allow("ADMIN", "SHIPPING"), (req, res) => {
       .status(400)
       .json({ message: "Sevkiyat bilgileri eksik veya geçersiz." });
   const input = parsed.data;
+  const mutation=mutationKey(req,"shipment",input);
+  const previous=previousMutation(req,mutation);if(previous)return res.status(201).json(previous);
   if(new Set(input.items.map(x=>x.saleItemId)).size!==input.items.length)return res.status(400).json({message:"Aynı sipariş kalemi sevkiyatta yalnızca bir satırda bulunabilir."});
   const sale = db
     .prepare("SELECT id,customer_id,status FROM sales WHERE id=?")
@@ -2820,9 +2864,10 @@ app.post("/api/shipments", allow("ADMIN", "SHIPPING"), (req, res) => {
       | { id: number; productId: number; quantity: number; allocated: number }
       | undefined;
     if (!row) throw new Error("Satış ürünü bulunamadı.");
-    if (item.quantity > row.quantity - row.allocated)
+    const remaining=remainingQuantity(row.quantity,row.allocated);
+    if (item.quantity > remaining)
       throw new Error(
-        `Sevk miktarı kalan miktarı aşıyor. En fazla ${row.quantity - row.allocated} sevk edilebilir.`,
+        `Sevk miktarı kalan miktarı aşıyor. En fazla ${remaining} sevk edilebilir.`,
       );
     return { ...item, productId: row.productId };
   });
@@ -2859,7 +2904,9 @@ app.post("/api/shipments", allow("ADMIN", "SHIPPING"), (req, res) => {
       req.ip,
       req.correlationId,
     );
-    return { id, number };
+    const response={ id, number, message:"Sevkiyat planı oluşturuldu." };
+    rememberMutation(req,mutation,response);
+    return response;
   });
   res.status(201).json({ ...result, message: "Sevkiyat planı oluşturuldu." });
 });
@@ -2880,6 +2927,7 @@ app.post(
     const parsed = shipmentStatusSchema.safeParse(req.body);
     if (!parsed.success)
       return res.status(400).json({ message: "Sevkiyat durumu geçersiz." });
+    if(parsed.data.actualDate&&parsed.data.actualDate>istanbulToday())return res.status(400).json({message:"Gerçek teslim tarihi bugünden ileri olamaz."});
     const shipment = db
       .prepare("SELECT * FROM shipments WHERE id=?")
       .get(Number(req.params.id)) as
@@ -2908,7 +2956,7 @@ app.post(
     if (parsed.data.status === "DELIVERED" && !parsed.data.recipientName)
       return res.status(400).json({ message: "Teslim alan kişi zorunludur." });
     db.prepare(
-      `UPDATE shipments SET status=?,vehicle_plate=COALESCE(?,vehicle_plate),driver_name=COALESCE(?,driver_name),dispatch_number=COALESCE(?,dispatch_number),recipient_name=COALESCE(?,recipient_name),actual_date=CASE WHEN ?='DELIVERED' THEN COALESCE(?,date('now')) ELSE actual_date END,note=COALESCE(?,note) WHERE id=?`,
+      `UPDATE shipments SET status=?,vehicle_plate=COALESCE(?,vehicle_plate),driver_name=COALESCE(?,driver_name),dispatch_number=COALESCE(?,dispatch_number),recipient_name=COALESCE(?,recipient_name),actual_date=CASE WHEN ?='DELIVERED' THEN ? ELSE actual_date END,note=COALESCE(?,note) WHERE id=?`,
     ).run(
       parsed.data.status,
       parsed.data.vehiclePlate || null,
@@ -2916,7 +2964,7 @@ app.post(
       parsed.data.dispatchNumber || null,
       parsed.data.recipientName || null,
       parsed.data.status,
-      parsed.data.actualDate || null,
+      parsed.data.actualDate || istanbulToday(),
       parsed.data.note || null,
       shipment.id,
     );
@@ -3440,16 +3488,29 @@ app.post(
   },
 );
 
-app.get("/api/audit-logs", allow("ADMIN", "AUDITOR"), (_req, res) => {
-  res.json(
-    db
-      .prepare(
-        `SELECT l.id, l.action, l.entity_type entityType, l.entity_id entityId,
-    l.ip_address ipAddress, l.correlation_id correlationId, l.created_at createdAt, u.name actor
-    FROM audit_logs l LEFT JOIN users u ON u.id=l.actor_id ORDER BY l.id DESC LIMIT 100`,
-      )
-      .all(),
-  );
+app.get("/api/audit-logs", allow("ADMIN","AUDITOR"), (req, res) => {
+  if(req.user.role!=="ADMIN"&&!req.user.permissions?.includes("AUDIT"))return res.status(403).json({message:"İşlem geçmişini görüntüleme yetkiniz bulunmuyor."});
+  const parsed=z.object({withMeta:z.enum(["true"]).optional(),format:z.enum(["CSV"]).optional(),page:z.coerce.number().int().positive().max(1000000).default(1),search:z.string().max(100).optional(),from:z.string().date().optional(),to:z.string().date().optional()}).safeParse(req.query);
+  if(!parsed.success)return res.status(400).json({message:"İşlem geçmişi filtreleri geçersiz."});
+  const input=parsed.data;if(input.from&&input.to&&input.from>input.to)return res.status(400).json({message:"Başlangıç tarihi bitiş tarihinden sonra olamaz."});
+  db.function("audit_search",{deterministic:true},value=>normalizeSearch(String(value??"")));
+  const conditions:string[]=[];const values:(string|number)[]=[];
+  for(const word of normalizeSearch(input.search||"").split(/\s+/).filter(Boolean)){
+    conditions.push("audit_search(l.action||' '||l.entity_type||' '||COALESCE(l.entity_id,'')||' '||COALESCE(l.actor_name,u.name,'Sistem')||' '||COALESCE(l.actor_email,u.email,'')||' '||COALESCE(l.correlation_id,'')) LIKE ?");values.push('%'+word+'%');
+  }
+  if(input.from){conditions.push("date(l.created_at,'+3 hours')>=?");values.push(input.from);}
+  if(input.to){conditions.push("date(l.created_at,'+3 hours')<=?");values.push(input.to);}
+  const where=conditions.length?' WHERE '+conditions.join(' AND '):'';
+  const source=' FROM audit_logs l LEFT JOIN users u ON u.id=l.actor_id';
+  const total=(db.prepare('SELECT COUNT(*) count'+source+where).get(...values) as {count:number}).count;
+  const page=Math.min(input.page,Math.max(1,Math.ceil(total/100)));
+  const items=db.prepare(`SELECT l.id,l.action,l.entity_type entityType,l.entity_id entityId,l.ip_address ipAddress,l.correlation_id correlationId,l.created_at createdAt,COALESCE(l.actor_name,u.name) actor,COALESCE(l.actor_email,u.email) actorEmail,
+    CASE WHEN l.actor_email IS NOT NULL THEN 'RECORDED' WHEN u.email IS NOT NULL THEN 'CURRENT' ELSE 'NONE' END actorEmailSource`+source+where+' ORDER BY l.id DESC'+(input.format==='CSV'?'':' LIMIT 100 OFFSET ?')).all(...values,...(input.format==='CSV'?[]:[(page-1)*100]));
+  if(input.format==='CSV'){
+    const csv=makeCsv(['Kayıt no','Tarih / Türkiye saati','Kullanıcı','E-posta','E-posta kaynağı','İşlem','Kayıt türü','Kayıt','Takip no'],items.map(item=>[item.id,new Intl.DateTimeFormat('tr-TR',{dateStyle:'short',timeStyle:'medium',timeZone:'Europe/Istanbul'}).format(new Date(String(item.createdAt).replace(' ','T')+'Z')),item.actor||'Sistem',item.actorEmail,item.actorEmailSource==='RECORDED'?'İşlem anındaki e-posta':item.actorEmailSource==='CURRENT'?'Güncel hesap e-postası':'E-posta bulunmuyor',item.action,item.entityType,item.entityId,item.correlationId] as CsvCell[]));
+    return res.setHeader('Content-Disposition','attachment; filename="celmak-islem-gecmisi.csv"').type('text/csv; charset=utf-8').send(csv);
+  }
+  res.json(input.withMeta?{items,total,page,pageSize:100}:items);
 });
 
 // Tek servisli dağıtımda derlenmiş arayüzü (dist/) sun. API dışındaki tüm

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Copy, Eye, EyeOff, KeyRound, RefreshCw, ShieldCheck } from "lucide-react";
 import { api } from "./api";
 import { roleLabels, type Role, type User } from "./types";
@@ -41,17 +41,19 @@ function PasswordField({ label, value, onChange, generator, autoComplete = "new-
 type ManagedUser = User & { active: boolean };
 
 /** Yeni kullanıcı oluşturma veya mevcut kullanıcının bilgilerini düzenleme. */
-export function UserForm({ initial, currentUserId, onSaved, onCancel }: { initial?: ManagedUser; currentUserId: number; onSaved: (message: string, id?: number) => void; onCancel: () => void }) {
+export function UserForm({ initial, currentUserId, onSaved, onCancel, onBusyChange }: { initial?: ManagedUser; currentUserId: number; onSaved: (message: string, id?: number) => void; onCancel: () => void; onBusyChange?:(busy:boolean)=>void }) {
   const [name, setName] = useState(initial?.name || "");
   const [email, setEmail] = useState(initial?.email || "");
   const [role, setRole] = useState<Role>(initial?.role || "SALES");
   const [active, setActive] = useState(initial?.active ?? true);
   const [password, setPassword] = useState(() => (initial ? "" : generatePassword()));
   const [busy, setBusy] = useState(false);
+  const inFlight=useRef(false);
   const [error, setError] = useState("");
   const self = initial?.id === currentUserId;
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if(inFlight.current)return;inFlight.current=true;onBusyChange?.(true);
     setBusy(true);
     setError("");
     try {
@@ -62,7 +64,7 @@ export function UserForm({ initial, currentUserId, onSaved, onCancel }: { initia
     } catch (err) {
       setError((err as Error).message);
     } finally {
-      setBusy(false);
+      inFlight.current=false;onBusyChange?.(false);setBusy(false);
     }
   };
   return (
@@ -103,12 +105,14 @@ export function UserForm({ initial, currentUserId, onSaved, onCancel }: { initia
 }
 
 /** Yöneticinin bir kullanıcıya geçici parola vermesi (parolasını unutan kullanıcı için). */
-export function TemporaryPasswordForm({ user, onDone, onCancel }: { user: ManagedUser; onDone: (message: string) => void; onCancel: () => void }) {
+export function TemporaryPasswordForm({ user, onDone, onCancel, onBusyChange }: { user: ManagedUser; onDone: (message: string) => void; onCancel: () => void; onBusyChange?:(busy:boolean)=>void }) {
   const [password, setPassword] = useState(generatePassword);
   const [busy, setBusy] = useState(false);
+  const inFlight=useRef(false);
   const [error, setError] = useState("");
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if(inFlight.current)return;inFlight.current=true;onBusyChange?.(true);
     setBusy(true);
     setError("");
     try {
@@ -117,7 +121,7 @@ export function TemporaryPasswordForm({ user, onDone, onCancel }: { user: Manage
     } catch (err) {
       setError((err as Error).message);
     } finally {
-      setBusy(false);
+      inFlight.current=false;onBusyChange?.(false);setBusy(false);
     }
   };
   return (

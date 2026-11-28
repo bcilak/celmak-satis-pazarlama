@@ -1,9 +1,10 @@
+import { useRemoteResource } from "./useRemoteResource";
+import { ListLoadStatus } from "./ListLoadStatus";
 import { matchesWords } from "./search";
 import { downloadCsv } from "./csv";
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useState } from "react";
 import { NavLink } from "react-router-dom";
 import { ChevronRight, Search, TriangleAlert } from "lucide-react";
-import { api } from "./api";
 import { customerTagLabels, money, paymentMethodLabels } from "./types";
 
 type Row = {
@@ -31,16 +32,11 @@ export function ReportTabs() {
  * Borç; vadeli havale, teslim alınmamış (planlı) çek/senet ve hiç planı olmayan açık cari olarak ayrılır.
  */
 export function UnbackedReport() {
-  const [data, setData] = useState<Report | null>(null);
-  const [error, setError] = useState("");
+  const {data,error,loading,reload}=useRemoteResource<Report>("/reports/unbacked");
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"ALL" | "OVERDUE" | "UNPLANNED" | "INSTRUMENTS" | "TRANSFERS">("ALL");
   const [openId, setOpenId] = useState<number | null>(null);
-  useEffect(() => {
-    api<Report>("/reports/unbacked").then(setData).catch((e) => setError(e.message));
-  }, []);
-  if (error) return <div className="error-box">{error}</div>;
-  if (!data) return <div className="loading">Rapor hazırlanıyor…</div>;
+  if (!data) return <ListLoadStatus loading={loading} error={error} onRetry={reload}/>;
   const rows = data.rows.filter((r) =>
     (filter === "ALL" || (filter === "OVERDUE" ? r.overdue > 0.009 : filter === "INSTRUMENTS" ? r.pendingInstruments > 0.009 : filter === "TRANSFERS" ? r.plannedTransfers > 0.009 : r.unplanned > 0.009)) &&
     matchesWords(`${r.name} ${r.code} ${r.city||""}`,query));
@@ -53,6 +49,7 @@ export function UnbackedReport() {
           <h1>Evraksız alacaklar</h1>
           <p>Borcu olup karşılığında henüz çek/senet teslim alınmamış veya ödemesi gelmemiş cariler.</p>
         </div>
+        <button type="button" className="mini-btn" onClick={reload}>Raporu yenile</button>
       </div>
       <ReportTabs />
       <section className="unbacked-metrics">

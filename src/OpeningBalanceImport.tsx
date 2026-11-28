@@ -1,3 +1,4 @@
+import { businessToday } from "./businessDate";
 import { useEffect, useMemo, useState, type ChangeEvent } from "react";
 import { NavLink } from "react-router-dom";
 import { CheckCircle2, FileSpreadsheet, Search, Upload } from "lucide-react";
@@ -57,7 +58,7 @@ export function OpeningBalanceImport() {
   const [mapping, setMapping] = useState<Record<Field, number>>({} as Record<Field, number>);
   const [excludedSections, setExcludedSections] = useState<Set<number>>(new Set());
   const [overrides, setOverrides] = useState<Record<number, { include?: boolean; choice?: Choice; confirmed?: boolean }>>({});
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(businessToday());
   const [currency, setCurrency] = useState("TRY");
   const [rate, setRate] = useState(1);
   const [tags, setTags] = useState<string[]>(["DEALER"]);
