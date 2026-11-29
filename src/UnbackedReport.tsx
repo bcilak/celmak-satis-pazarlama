@@ -56,20 +56,20 @@ export function UnbackedReport() {
         <button type="button" aria-pressed={filter==="ALL"} onClick={()=>{setQuery("");setFilter("ALL");}} className="main"><small>Toplam evraksız alacak</small><b>{money(t.balance)}</b><span>{t.customers} cari</span></button>
         <button type="button" aria-pressed={filter==="UNPLANNED"} onClick={()=>{setQuery("");setFilter("UNPLANNED");}}><small>Planı olmayan açık cari</small><b>{money(t.unplanned)}</b><span>Vade veya evrak bağlanmamış</span></button>
         <button type="button" aria-pressed={filter==="INSTRUMENTS"} onClick={()=>{setQuery("");setFilter("INSTRUMENTS");}}><small>Teslim alınmamış çek / senet</small><b>{money(t.pendingInstruments)}</b><span>Planlı evrak bekleniyor</span></button>
-        <button type="button" aria-pressed={filter==="TRANSFERS"} onClick={()=>{setQuery("");setFilter("TRANSFERS");}}><small>Vadeli havale bekleyen</small><b>{money(t.plannedTransfers)}</b><span>Ödeme planında</span></button>
+        <button type="button" aria-pressed={filter==="TRANSFERS"} onClick={()=>{setQuery("");setFilter("TRANSFERS");}}><small>Vadeli ödeme bekleyen</small><b>{money(t.plannedTransfers)}</b><span>Ödeme planında</span></button>
         <button type="button" aria-pressed={filter==="OVERDUE"} onClick={()=>{setQuery("");setFilter("OVERDUE");}} className="danger"><small>Vadesi geçmiş</small><b>{money(t.overdue)}</b><span>Hemen takip edilmeli</span></button>
       </section>
       <section className="panel">
         <div className="toolbar unbacked-toolbar">
           <label className="search-input"><Search /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Cari adı, kodu veya il ara…" /></label>
           <div className="chip-filters">
-            {([["ALL", "Tümü"], ["OVERDUE", "Vadesi geçenler"], ["UNPLANNED", "Planı olmayanlar"], ["INSTRUMENTS", "Evrak bekleyenler"], ["TRANSFERS", "Havale bekleyenler"]] as const).map(([v, l]) => <button type="button" key={v} className={filter === v ? "active" : ""} onClick={() => setFilter(v)}>{l}</button>)}
+            {([["ALL", "Tümü"], ["OVERDUE", "Vadesi geçenler"], ["UNPLANNED", "Planı olmayanlar"], ["INSTRUMENTS", "Evrak bekleyenler"], ["TRANSFERS", "Vadeli ödemeler"]] as const).map(([v, l]) => <button type="button" key={v} className={filter === v ? "active" : ""} onClick={() => setFilter(v)}>{l}</button>)}
           </div>
           <span><b>{rows.length}</b> cari · {money(rows.reduce((s, r) => s + r.balance, 0))}</span><button type="button" className="mini-btn" disabled={!rows.length} onClick={()=>downloadCsv('celmak-evraksiz-alacaklar.csv',['Cari kodu','Cari adı','İl','Borç (TL)','Plansız (TL)','Teslim alınmamış evrak (TL)','Vadeli ödeme (TL)','Geciken (TL)'],rows.map(x=>[x.code,x.name,x.city,x.balance,x.unplanned,x.pendingInstruments,x.plannedTransfers,x.overdue]))}>Excel için CSV indir</button>
         </div>
         <div className="table-wrap">
           <table className="unbacked-table">
-            <thead><tr><th>Cari</th><th className="num">Evraksız borç</th><th className="num">Açık cari (plansız)</th><th className="num">Teslim alınmamış evrak</th><th className="num">Vadeli havale</th><th className="num">Vadesi geçen</th><th>En eski vade</th><th /></tr></thead>
+            <thead><tr><th>Cari</th><th className="num">Evraksız borç</th><th className="num">Açık cari (plansız)</th><th className="num">Teslim alınmamış evrak</th><th className="num">Vadeli ödeme</th><th className="num">Vadesi geçen</th><th>En eski vade</th><th /></tr></thead>
             <tbody>
               {rows.map((r) => (
                 <Fragment key={r.id}>

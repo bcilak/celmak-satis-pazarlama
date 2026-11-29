@@ -684,7 +684,7 @@ export function SaleReturnPanel({ data, canReturn, onDone }: { data: SaleDoc; ca
 /* ------------------------------------------------------------------ */
 
 type PlanRow = { paymentType: string; dueDate: string; amount: number };
-const planTypeLabels: Record<string, string> = { CASH: "Nakit", CREDIT_CARD: "Kredi kartı", BANK_TRANSFER: "Havale / EFT", CHECK: "Çek", PROMISSORY_NOTE: "Senet" };
+const planTypeLabels: Record<string, string> = { CASH: "Nakit", CREDIT_CARD: "Kredi kartı", BANK_TRANSFER: "Havale / EFT", OPEN_ACCOUNT: "Evraksız alacak", CHECK: "Çek", PROMISSORY_NOTE: "Senet" };
 const settlementLabels: Record<string, string> = {
   CASH: "Nakit",
   CREDIT_CARD: "Kredi kartı",
@@ -725,7 +725,7 @@ export function SaleAmendPanel({ data, canAmend, onDone }: { data: SaleDoc; canA
   const [planCount, setPlanCount] = useState(1);
   const amendments = data.amendments || [];
   const pendingRevision = data.revisionRequests?.some(r=>r.status==="PENDING");
-  const replaceable = data.schedule.filter((x) => x.sequenceNo > 0 && ["PLANNED", "INSTRUMENT_CREATED"].includes(x.status) && x.paidAmount < 0.005 && ["CASH", "CREDIT_CARD", "BANK_TRANSFER", "CHECK", "PROMISSORY_NOTE"].includes(x.paymentType) && (!x.instrumentId || x.instrumentStatus === "PLANNED"));
+  const replaceable = data.schedule.filter((x) => x.sequenceNo > 0 && ["PLANNED", "INSTRUMENT_CREATED"].includes(x.status) && x.paidAmount < 0.005 && ["CASH", "CREDIT_CARD", "BANK_TRANSFER", "OPEN_ACCOUNT", "CHECK", "PROMISSORY_NOTE"].includes(x.paymentType) && (!x.instrumentId || x.instrumentStatus === "PLANNED"));
   const fixedRows = data.schedule.filter((x) => x.sequenceNo > 0 && !replaceable.includes(x) && x.status !== "PAID");
   const openTotal = Number(replaceable.reduce((t, x) => t + x.amount, 0).toFixed(2));
 
@@ -733,7 +733,7 @@ export function SaleAmendPanel({ data, canAmend, onDone }: { data: SaleDoc; canA
     guard.allowLeave();
     setStoredLines(data.items.map((item) => ({
       key: `item-${item.id}`, saleItemId: item.id, productId: item.productId, name: item.name, detail: [item.model, item.code].filter(Boolean).join(" · "),
-      quantity: item.quantity, unitPrice: Number((item.lineTotal / item.quantity).toFixed(2)), vatRate: item.vatRate,
+      quantity: item.quantity, unitPrice: item.lineTotal / item.quantity, vatRate: item.vatRate,
       shipped: item.shippedQuantity, returned: item.returnedQuantity, original: { quantity: item.quantity, lineTotal: item.lineTotal },
     })));
     setReason(""); setError(""); setSearch(""); setSettlement("OPEN_ACCOUNT"); setDate(todayIso()); setDueDate(addDays(todayIso(), 30));
@@ -750,7 +750,7 @@ export function SaleAmendPanel({ data, canAmend, onDone }: { data: SaleDoc; canA
   const returnedTotal = (data.returns || []).reduce((t, r) => t + r.grandTotal, 0);
   const planTarget = Number(Math.max(0, ["CASH", "CREDIT_CARD"].includes(s.paymentMethod) ? openTotal + difference : newTotal - s.downPayment - s.advanceAmount - returnedTotal - fixedPlanned).toFixed(2));
   const planTotal = Number(plan.reduce((t, x) => t + x.amount, 0).toFixed(2));
-  const planMismatch = planMode === "REPLAN" && plan.length > 0 && Math.abs(planTotal - planTarget) > 0.01;
+  const planMismatch = planMode === "REPLAN" && plan.length > 0 && Math.round(planTotal * 100) !== Math.round(planTarget * 100);
   const planInvalid = planMode === "REPLAN" && (planMismatch || plan.some((x) => x.amount <= 0 || !x.dueDate || x.dueDate < date) || (!plan.length && planTarget > 0.009 && !replaceable.length));
   const distribute = (count: number) => {
     guard.markDirty();
@@ -887,7 +887,7 @@ export function SaleAmendPanel({ data, canAmend, onDone }: { data: SaleDoc; canA
                     {plan.map((row, i) => (
                       <div key={i}>
                         <span className="row-no">{i + 1}.</span>
-                        <select value={row.paymentType} onChange={(e) => patchPlan(i, { paymentType: e.target.value })} aria-label={`${i + 1}. ödeme şekli`}>{["CASH", "CREDIT_CARD", "BANK_TRANSFER", "CHECK", "PROMISSORY_NOTE"].map((t) => <option key={t} value={t}>{planTypeLabels[t]}</option>)}</select>
+                        <select value={row.paymentType} onChange={(e) => patchPlan(i, { paymentType: e.target.value })} aria-label={`${i + 1}. ödeme şekli`}>{["CASH", "CREDIT_CARD", "BANK_TRANSFER", "OPEN_ACCOUNT", "CHECK", "PROMISSORY_NOTE"].map((t) => <option key={t} value={t}>{planTypeLabels[t]}</option>)}</select>
                         <input type="date" min={date} value={row.dueDate} onChange={(e) => patchPlan(i, { dueDate: e.target.value })} aria-label={`${i + 1}. vade`} />
                         <MoneyInput currency={s.currency} value={row.amount} invalid={row.amount <= 0} onChange={(v) => patchPlan(i, { amount: v })} />
                         <button type="button" className="mini-btn" title="Satırı sil" onClick={() => setPlan((cur) => cur.filter((_, j) => j !== i))}><X /></button>

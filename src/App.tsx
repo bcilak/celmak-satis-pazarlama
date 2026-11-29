@@ -606,7 +606,7 @@ function Customers({ user }: { user: User }) {
     matchesWords([x.name,x.code,x.city,x.district,x.phone,x.taxNumber,x.note].filter(Boolean).join(" "),query),
   ).sort((a,b)=>sort==="DEBT"?b.balance-a.balance:sort==="ADVANCE"?a.balance-b.balance:a.name.localeCompare(b.name,"tr"));
   const pageSize=24;
-  const page=Math.max(1,Math.min(Number(customerParams.get("sayfa"))||1,Math.ceil(shown.length/pageSize)||1));
+  const page=Math.max(1,Math.min(Math.trunc(Number(customerParams.get("sayfa")))||1,Math.ceil(shown.length/pageSize)||1));
   return (
     <>
       <PageHead
@@ -1271,7 +1271,7 @@ function Sales({ user }: { user: User }) {
     return (saleFilter==="ALL"||(saleFilter==="APPROVED_TOTAL"?["APPROVED","COMPLETED"].includes(x.status):x.status===saleFilter))&&matchesWords(`${x.number} ${x.customerName} ${x.createdBy} ${paymentMethodLabels[x.paymentMethod]||x.paymentMethod}`,saleQuery)&&(!from||date>=from)&&(!to||date<=to);
   });
   const pageSize=25;
-  const page=Math.max(1,Math.min(Number(saleParams.get("sayfa"))||1,Math.ceil(filtered.length/pageSize)||1));
+  const page=Math.max(1,Math.min(Math.trunc(Number(saleParams.get("sayfa")))||1,Math.ceil(filtered.length/pageSize)||1));
   const exportOrders=()=>downloadCsv('celmak-siparisler.csv',["Sipariş","Cari","Sipariş tarihi","Durum","Ödeme yöntemi","Para birimi","Tutar"],filtered.map(x=>[x.number,x.customerName,(x.orderDate||x.createdAt).slice(0,10),statusLabels[x.status]||x.status,paymentMethodLabels[x.paymentMethod]||x.paymentMethod,x.currency,x.grandTotal]));
   return (
     <>
@@ -1671,7 +1671,7 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
   // Tek vadeli planın tutarı her zaman kalan ödemeye eşittir (ürün/fiyat/peşinat değişince elle düzeltmek gerekmesin).
   const effectiveSchedule = !manualPlanAmount && paymentSchedule.length===1 ? [{...paymentSchedule[0],amount:Math.max(0,Number((total-down-advanceAmount).toFixed(2)))}] : paymentSchedule;
   const editPaymentSchedule: typeof setPaymentSchedule = (value)=>{setManualPlanAmount(true);setPaymentSchedule(value);};
-  const currentPaymentRows = () => payment === "SPLIT" ? splitRows : payment === "TERM" ? [] : [
+  const currentPaymentRows = () => payment === "SPLIT" ? splitRows : payment === "TERM" ? [...(down>0?[{paymentType:"CASH",dueDate:orderDate,amount:down}]:[]),...effectiveSchedule.map(row=>({...row,paymentType:"OPEN_ACCOUNT"}))] : [
     ...(down > 0 ? [{ paymentType: "CASH", dueDate: orderDate, amount: down }] : []),
     ...(["CHECK", "MIXED"].includes(payment) ? effectiveSchedule.map(row => ({ ...row, paymentType: instrumentType }))
       : [{ paymentType: payment === "CREDIT_CARD" ? "CREDIT_CARD" : "CASH", dueDate: orderDate, amount: Math.max(0, remainingPayment) }]),
@@ -1679,16 +1679,16 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
   const selectedPaymentTypes = Array.from(new Set(currentPaymentRows().map(row => row.paymentType)));
   const addSelectedPayment = (type: string) => {
     guard.markDirty();
-    const rows = payment === "TERM" && down > 0 ? [{paymentType:"CASH",dueDate:orderDate,amount:down}] : currentPaymentRows();
+    const rows = currentPaymentRows();
     const amount = rows.length ? 0 : Math.max(0, Number((total - advanceAmount).toFixed(2)));
-    if (!rows.length && type !== "BANK_TRANSFER") {
+    if (!rows.length && !["BANK_TRANSFER","OPEN_ACCOUNT"].includes(type)) {
       setPayment(["CHECK", "PROMISSORY_NOTE"].includes(type) ? "CHECK" : type);
       setSplitRows([]); setDown(0); setCardInstallments(1);
       setInstrumentType(type === "PROMISSORY_NOTE" ? type : "CHECK"); setInstrumentCount(1); setPlanFirstDays(30); setPlanInterval(30); setManualPlanAmount(false);
       setPaymentSchedule([{dueDate:addDaysTo(orderDate,30),amount}]);
       return;
     }
-    setSplitRows(addPaymentMethod(rows, type, ["CHECK", "PROMISSORY_NOTE", "BANK_TRANSFER"].includes(type) ? addDaysTo(orderDate, 30) : orderDate, amount));
+    setSplitRows(addPaymentMethod(rows, type, ["CHECK", "PROMISSORY_NOTE", "BANK_TRANSFER", "OPEN_ACCOUNT"].includes(type) ? addDaysTo(orderDate, 30) : orderDate, amount));
     setPayment("SPLIT"); setDown(0); setCardInstallments(1);
   };
   const removeSelectedPayment = (type: string) => {
@@ -1696,20 +1696,12 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
     setSplitRows(removePaymentMethod(currentPaymentRows(), type));
     setPayment("SPLIT"); setDown(0); setCardInstallments(1);
   };
-  const selectOpenAccount = () => {
-    if (payment === "TERM") return;
-    if (currentPaymentRows().some(row => row.amount > 0) && !window.confirm("Açık hesaba geçildiğinde seçili ödeme yöntemleri ve girdileriniz temizlenecek. Devam edilsin mi?")) return;
-    guard.markDirty(); setPayment("TERM"); setSplitRows([]); setDown(0); setCardInstallments(1);
-    const days = customer?.paymentTermDays || 30;
-    setPlanFirstDays(days); setTermInstallmentCount(1); setManualPlanAmount(false);
-    setPaymentSchedule([{dueDate:addDaysTo(orderDate,days),amount:Math.max(0,Number((total-advanceAmount).toFixed(2)))}]);
-  };
   const splitTotal = Number(splitRows.reduce((sum, row) => sum + row.amount, 0).toFixed(2));
   const planTotal = payment === "SPLIT" ? splitTotal : effectiveSchedule.reduce((sum, row) => sum + row.amount, 0);
   const overpayment = Number(Math.max(0, down + advanceAmount + (["TERM","CHECK","MIXED","SPLIT"].includes(payment) && remainingPayment>0 ? planTotal : 0) - total).toFixed(2));
   const shortfall = ["TERM","CHECK","MIXED","SPLIT"].includes(payment) ? Number(Math.max(0,remainingPayment-planTotal).toFixed(2)) : 0;
   const unusedAdvance = Math.max(0,availableAdvance-advanceAmount*exchangeRate);
-  const canCoverShortfall = exchangeRate>0 && shortfall*exchangeRate<=unusedAdvance+0.01;
+  const canCoverShortfall = exchangeRate>0 && Number((shortfall*exchangeRate).toFixed(2))<=Number(unusedAdvance.toFixed(2));
   const save = async (e?: FormEvent, confirmed = false, shortagePolicy?: "USE_ADVANCE"|"OPEN_ACCOUNT") => {
     e?.preventDefault();
     setError("");
@@ -2055,18 +2047,19 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
               <label className="field order-note"><span>Sipariş notu</span><textarea maxLength={500} value={note} onChange={e=>setNote(e.target.value)}/></label>
               {fullyFromAdvance?<div className="advance-covered"><CheckCircle2/><div><b>Siparişin tamamı avanstan karşılanıyor</b><p>Yeni tahsilat, taksit veya çek planı oluşturulmayacak.</p></div></div>:<>
               <h3>Kalan tutarın ödeme şekli</h3>
-              <PaymentMethods selected={selectedPaymentTypes} onAdd={addSelectedPayment} onRemove={removeSelectedPayment} openAccount={payment === "TERM"} onOpenAccount={selectOpenAccount} disabled={payment === "SPLIT" && splitRows.length >= 24}/>
-              {payment === "SPLIT" && <div className="instrument-plan">
+              <PaymentMethods selected={selectedPaymentTypes} onAdd={addSelectedPayment} onRemove={removeSelectedPayment} disabled={payment === "SPLIT" && splitRows.length >= 24}/>
+              {payment === "SPLIT" && <div className="split-payment-plan" onInvalidCapture={event=>{const card=(event.target as HTMLElement).closest("details");if(card){card.open=true;card.scrollIntoView({behavior:"smooth",block:"center"});}}} >
+                <nav className="payment-jump-nav" aria-label="Ödeme planına hızlı erişim">{selectedPaymentTypes.map(type=><button type="button" className="mini-btn" key={type} onClick={()=>{const card=document.getElementById(`payment-plan-${type}`) as HTMLDetailsElement|null;if(card){card.open=true;card.scrollIntoView({behavior:"smooth",block:"start"});card.focus({preventScroll:true});}}}>{type==="CASH"?"Nakit":paymentMethodLabels[type]} <strong>{money(splitRows.filter(row=>row.paymentType===type).reduce((sum,row)=>sum+row.amount,0),currency)}</strong></button>)}</nav>
                 <p className="info-note">Her ödeme için yöntem, tarih ve tutar girin. Nakit ve kredi kartı dahil bu satırlar ödeme planıdır; gerçek tahsilatı Tahsilatlar ekranından kaydedin. Kart taksitleri için ayrı tarih ve tutar satırları ekleyebilirsiniz.</p>
-                {selectedPaymentTypes.map(type => <section className="payment-type-plan" key={type}>
-                  <h4>{type === "CASH" ? "Nakit" : paymentMethodLabels[type]}</h4>
+                {selectedPaymentTypes.map(type => <details open className="payment-type-plan" id={`payment-plan-${type}`} tabIndex={-1} key={type}>
+                  <summary><strong>{type === "CASH" ? "Nakit" : paymentMethodLabels[type]}</strong><span>{splitRows.filter(row=>row.paymentType===type).length} vade · {money(splitRows.filter(row=>row.paymentType===type).reduce((sum,row)=>sum+row.amount,0),currency)}</span></summary>
                   {splitRows.map((row, index) => row.paymentType !== type ? null : <div className="currency-row" key={index}>
                     <label className="field"><span>Ödeme tarihi</span><input required type="date" value={row.dueDate} onChange={e=>setSplitRows(rows=>rows.map((x,i)=>i===index?{...x,dueDate:e.target.value}:x))}/></label>
                     <label className="field"><span>Tutar</span><MoneyInput currency={currency} invalid={row.amount<=0} value={row.amount} onChange={amount=>setSplitRows(rows=>rows.map((x,i)=>i===index?{...x,amount}:x))}/></label>
                     <button type="button" className="mini-btn" aria-label={`${index+1}. ödeme satırını kaldır`} onClick={()=>{guard.markDirty();setSplitRows(rows=>rows.filter((_,i)=>i!==index));}}>Satırı kaldır</button>
                   </div>)}
                   <button type="button" className="mini-btn" disabled={splitRows.length>=24} onClick={()=>{guard.markDirty();setSplitRows(rows=>[...rows,{paymentType:type,dueDate:addDaysTo(rows.filter(x=>x.paymentType===type).at(-1)?.dueDate||orderDate,30),amount:Math.max(0,Number((remainingPayment-splitTotal).toFixed(2)))}]);}}>Bu yönteme vade / taksit ekle</button>
-                </section>)}
+                </details>)}
                 {splitRows.some(row=>row.amount<=0) && <p className="error-box">Seçtiğiniz her ödeme satırına sıfırdan büyük bir tutar girin veya kullanmayacağınız yöntemi kaldırın.</p>}
                 {!splitRows.length && <p className="error-box">Devam etmek için en az bir ödeme yöntemi seçin.</p>}
                 <p>Plan toplamı: <b>{money(splitTotal,currency)}</b> · Kalan: <b>{money(remainingPayment-splitTotal,currency)}</b></p>
@@ -2512,7 +2505,7 @@ function Receipts({ user, advanceOnly=false }: { user: User; advanceOnly?:boolea
         if(loadId!==ledgerLoadId.current)return;
         setLedger(data);
         const selected=data.schedules.find(x=>x.id===Number(searchParams.get("scheduleId")));
-        if(selected){setScheduleId(selected.id);setReceiptMode(["CHECK","PROMISSORY_NOTE"].includes(selected.paymentType)?"INSTRUMENT":"SCHEDULE");setCurrency(selected.currency);setRate(selected.currency==="TRY"?1:selected.exchangeRate);setReceiptAmount(String(selected.remainingAmount));if(["CASH","CREDIT_CARD","BANK_TRANSFER"].includes(selected.paymentType))setReceiptMethod(selected.paymentType);}
+        if(selected){setScheduleId(selected.id);setReceiptMode(["CHECK","PROMISSORY_NOTE"].includes(selected.paymentType)?"INSTRUMENT":"SCHEDULE");setCurrency(selected.currency);setRate(selected.currency==="TRY"?1:selected.exchangeRate);setReceiptAmount(String(selected.remainingAmount));if(selected.paymentType==="OPEN_ACCOUNT")setReceiptMethod("BANK_TRANSFER");else if(["CASH","CREDIT_CARD","BANK_TRANSFER"].includes(selected.paymentType))setReceiptMethod(selected.paymentType);}
         else if(!data.schedules.length){setReceiptMode("GENERAL");setScheduleId(0);}
       }).catch(e=>{if(e.name!=="AbortError"&&loadId===ledgerLoadId.current)setMessage(e.message);});
   }, [customerId,searchParams]);
@@ -2520,7 +2513,7 @@ function Receipts({ user, advanceOnly=false }: { user: User; advanceOnly?:boolea
     const controller=new AbortController();load(controller.signal);
     return ()=>controller.abort();
   }, [load]);
-  const chooseSchedule=(id:number)=>{setScheduleId(id);const selected=ledger?.schedules.find(x=>x.id===id);if(selected){if(["CASH","CREDIT_CARD","BANK_TRANSFER"].includes(selected.paymentType))setReceiptMethod(selected.paymentType);setReceiptMode(["CHECK","PROMISSORY_NOTE"].includes(selected.paymentType)?"INSTRUMENT":"SCHEDULE");setCurrency(selected.currency);setRate(selected.currency==="TRY"?1:selected.exchangeRate);setReceiptAmount(String(selected.remainingAmount))}};
+  const chooseSchedule=(id:number)=>{setScheduleId(id);const selected=ledger?.schedules.find(x=>x.id===id);if(selected){if(selected.paymentType==="OPEN_ACCOUNT")setReceiptMethod("BANK_TRANSFER");else if(["CASH","CREDIT_CARD","BANK_TRANSFER"].includes(selected.paymentType))setReceiptMethod(selected.paymentType);setReceiptMode(["CHECK","PROMISSORY_NOTE"].includes(selected.paymentType)?"INSTRUMENT":"SCHEDULE");setCurrency(selected.currency);setRate(selected.currency==="TRY"?1:selected.exchangeRate);setReceiptAmount(String(selected.remainingAmount))}};
   const receipt = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if(saving)return;

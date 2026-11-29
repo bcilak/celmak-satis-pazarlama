@@ -872,7 +872,7 @@ app.get("/api/payment-alerts", (req, res) => {
     WHERE s.status IN ('APPROVED','COMPLETED') AND c.active=1 AND c.balance>0.009
       AND ps.sequence_no>0 AND ps.status NOT IN ('PAID','CANCELLED') AND ps.amount-ps.paid_amount>0.009
       AND ps.due_date<=? AND (
-        ps.payment_type IN ('CASH','CREDIT_CARD','BANK_TRANSFER') OR
+        ps.payment_type IN ('CASH','CREDIT_CARD','BANK_TRANSFER','OPEN_ACCOUNT') OR
         (ps.payment_type IN ('CHECK','PROMISSORY_NOTE') AND NOT EXISTS (
           SELECT 1 FROM negotiable_instruments n WHERE n.payment_schedule_id=ps.id AND n.status NOT IN ('PLANNED','CANCELLED')
         ))
@@ -1844,7 +1844,7 @@ const saleSchema = z.object({
     )
     .min(1),
   paymentSchedule: z.array(z.object({
-    paymentType: z.enum(["CASH", "CREDIT_CARD", "BANK_TRANSFER", "CHECK", "PROMISSORY_NOTE"]).optional(),
+    paymentType: z.enum(["CASH", "CREDIT_CARD", "BANK_TRANSFER", "OPEN_ACCOUNT", "CHECK", "PROMISSORY_NOTE"]).optional(),
     dueDate: z.string().date(),
     amount: z.number().positive().multipleOf(0.01),
   })).min(1).max(24).optional(),
@@ -1903,7 +1903,7 @@ const saleAmendmentSchema = z.object({
   // Verilirse kalan (tahsil edilmemiş, evrakı teslim alınmamış) ödeme planı iptal edilip bu planla değiştirilir.
   // Ör. çekle kapanacak kısım senede veya vadeli havaleye çevrilir. Boş liste: kalan tutar açık cariye kalır.
   paymentPlan: z.array(z.object({
-    paymentType: z.enum(["CASH", "CREDIT_CARD", "BANK_TRANSFER", "CHECK", "PROMISSORY_NOTE"]),
+    paymentType: z.enum(["CASH", "CREDIT_CARD", "BANK_TRANSFER", "OPEN_ACCOUNT", "CHECK", "PROMISSORY_NOTE"]),
     dueDate: z.string().date(),
     amount: z.number().positive().multipleOf(0.01),
   })).max(24).optional(),
@@ -1928,7 +1928,7 @@ function replaceableSchedules(saleId: number) {
   return db.prepare(`SELECT ps.id,ps.sequence_no sequenceNo,ps.payment_type paymentType,ps.due_date dueDate,ps.amount,n.id instrumentId,n.number instrumentNumber,n.status instrumentStatus
     FROM payment_schedules ps LEFT JOIN negotiable_instruments n ON n.payment_schedule_id=ps.id AND n.status<>'CANCELLED'
     WHERE ps.sale_id=? AND ps.status IN ('PLANNED','INSTRUMENT_CREATED') AND ps.paid_amount<0.005
-      AND ps.payment_type IN ('CASH','CREDIT_CARD','BANK_TRANSFER','CHECK','PROMISSORY_NOTE') AND (n.id IS NULL OR n.status='PLANNED')
+      AND ps.payment_type IN ('CASH','CREDIT_CARD','BANK_TRANSFER','OPEN_ACCOUNT','CHECK','PROMISSORY_NOTE') AND (n.id IS NULL OR n.status='PLANNED')
     ORDER BY ps.sequence_no`).all(saleId) as { id: number; sequenceNo: number; paymentType: string; dueDate: string; amount: number; instrumentId: number | null; instrumentNumber: string | null; instrumentStatus: string | null }[];
 }
 function revisionSnapshot(saleId: number) {
@@ -1989,7 +1989,7 @@ function applySaleRevision(saleId: number, input: z.infer<typeof saleAmendmentSc
       if (replan) {
         const plan = input.paymentPlan!;
         const planTotal = Number(plan.reduce((t, x) => t + x.amount, 0).toFixed(2));
-        if (plan.length && Math.abs(planTotal - planTarget) > 0.01) throw new Error(`Yeni ödeme planının toplamı ${planTarget.toLocaleString("tr-TR", { minimumFractionDigits: 2 })} ${sale.currency} olmalıdır (şu an ${planTotal.toLocaleString("tr-TR", { minimumFractionDigits: 2 })}).`);
+        if (plan.length && Math.round(planTotal * 100) !== Math.round(planTarget * 100)) throw new Error(`Yeni ödeme planının toplamı ${planTarget.toLocaleString("tr-TR", { minimumFractionDigits: 2 })} ${sale.currency} olmalıdır (şu an ${planTotal.toLocaleString("tr-TR", { minimumFractionDigits: 2 })}).`);
         if (!replaced.length && !plan.length && difference <= 0.009) throw new Error("Değiştirilecek açık ödeme planı yok.");
         for (const row of plan) if (row.dueDate < input.amendmentDate) throw new Error("Yeni vadeler revizyon tarihinden önce olamaz.");
       }
@@ -2161,14 +2161,14 @@ app.get("/api/reports/unbacked", (_req, res) => {
       ROUND(ps.amount-ps.paid_amount,2) remaining,ps.currency,ps.exchange_rate exchangeRate,n.number instrumentNumber,n.status instrumentStatus
     FROM payment_schedules ps JOIN sales s ON s.id=ps.sale_id LEFT JOIN negotiable_instruments n ON n.payment_schedule_id=ps.id AND n.status<>'CANCELLED'
     WHERE s.status IN ('APPROVED','COMPLETED') AND ps.sequence_no>0 AND ps.status NOT IN ('PAID','CANCELLED') AND ps.amount-ps.paid_amount>0.009
-      AND (ps.payment_type='BANK_TRANSFER' OR n.id IS NULL OR n.status='PLANNED')
+      AND (ps.payment_type IN ('BANK_TRANSFER','OPEN_ACCOUNT') OR n.id IS NULL OR n.status='PLANNED')
     ORDER BY ps.due_date,ps.id`).all() as { customerId: number; saleId: number; saleNumber: string; paymentType: string; dueDate: string; remaining: number; currency: string; exchangeRate: number; instrumentNumber: string | null; instrumentStatus: string | null }[];
   const byCustomer = new Map<number, typeof items>();
   for (const item of items) byCustomer.set(item.customerId, [...(byCustomer.get(item.customerId) || []), item]);
   const rows = customers.map((c) => {
     const open = byCustomer.get(c.id) || [];
     const tryOf = (x: (typeof items)[number]) => Number((x.remaining * x.exchangeRate).toFixed(2));
-    const transfers = open.filter((x) => ["CASH", "CREDIT_CARD", "BANK_TRANSFER"].includes(x.paymentType)).reduce((t, x) => t + tryOf(x), 0);
+    const transfers = open.filter((x) => ["CASH", "CREDIT_CARD", "BANK_TRANSFER", "OPEN_ACCOUNT"].includes(x.paymentType)).reduce((t, x) => t + tryOf(x), 0);
     const instruments = open.filter((x) => ["CHECK", "PROMISSORY_NOTE"].includes(x.paymentType)).reduce((t, x) => t + tryOf(x), 0);
     const overdue = open.filter((x) => x.dueDate < today).reduce((t, x) => t + tryOf(x), 0);
     const planned = transfers + instruments;
@@ -2315,8 +2315,8 @@ const saveSale = (req: Request, res: Response) => {
 
   const calculatedItems = priceSaleLines(input.items, input.orderKind);
   const { subtotal, grandTotal, vatTotal } = saleTotals(calculatedItems);
-  if (input.advanceAmount * input.exchangeRate > Math.max(0, -Number(customer.balance)) + 0.01) return res.status(400).json({message:"Kullanılabilir cari avans yetersiz."});
-  if (input.advanceAmount > grandTotal + 0.01) return res.status(400).json({message:"Kullanılacak mevcut avans sipariş tutarını aşamaz."});
+  if (Number((input.advanceAmount * input.exchangeRate).toFixed(2)) > Number(Math.max(0, -Number(customer.balance)).toFixed(2))) return res.status(400).json({message:"Kullanılabilir cari avans yetersiz."});
+  if (input.advanceAmount > grandTotal) return res.status(400).json({message:"Kullanılacak mevcut avans sipariş tutarını aşamaz."});
   let remainingTotal = Math.max(0, Number((grandTotal - input.downPayment - input.advanceAmount).toFixed(2)));
   const hasPlan = ["TERM", "CHECK", "MIXED", "SPLIT"].includes(input.paymentMethod) && remainingTotal > 0;
   const plannedTotal = hasPlan ? Number((input.paymentSchedule||[]).reduce((sum,row)=>sum+row.amount,0).toFixed(2)) : 0;
@@ -2324,7 +2324,7 @@ const saveSale = (req: Request, res: Response) => {
   if (shortfallAmount>0 && !input.shortfallPolicy) return res.status(409).json({code:"SHORTFALL_CONFIRMATION_REQUIRED",shortfallAmount,message:"Eksik tutarı avanstan düşmeyi veya açık cari borcu olarak bırakmayı onaylayın."});
   if (shortfallAmount>0 && input.shortfallPolicy==="USE_ADVANCE") {
     input.advanceAmount=Number((input.advanceAmount+shortfallAmount).toFixed(2));
-    if(input.advanceAmount*input.exchangeRate>Math.max(0,-Number(customer.balance))+0.01) return res.status(409).json({message:"Eksik tutarı kapatacak avans yok veya bakiye değişti. Açık cari seçin ya da tutarları düzeltin."});
+    if(Number((input.advanceAmount*input.exchangeRate).toFixed(2))>Number(Math.max(0,-Number(customer.balance)).toFixed(2))) return res.status(409).json({message:"Eksik tutarı kapatacak avans yok veya bakiye değişti. Açık cari seçin ya da tutarları düzeltin."});
     remainingTotal=Math.max(0,Number((grandTotal-input.downPayment-input.advanceAmount).toFixed(2)));
   }
   const overpaymentAmount = Number(Math.max(0,input.downPayment + input.advanceAmount + plannedTotal - grandTotal).toFixed(2));
@@ -2409,7 +2409,7 @@ const saveSale = (req: Request, res: Response) => {
       if (input.paymentMethod === "TERM" && remainingTotal > 0) {
         const plan = input.paymentSchedule || [];
         const addSchedule = db.prepare(
-          `INSERT INTO payment_schedules (sale_id,sequence_no,payment_type,due_date,amount,currency,exchange_rate) VALUES (?,?,'BANK_TRANSFER',?,?,?,?)`,
+          `INSERT INTO payment_schedules (sale_id,sequence_no,payment_type,due_date,amount,currency,exchange_rate) VALUES (?,?,'OPEN_ACCOUNT',?,?,?,?)`,
         );
         for (let index = 0; index < plan.length; index++) {
           addSchedule.run(
@@ -2594,7 +2594,7 @@ app.post("/api/approvals/:id/decision", allow("ADMIN"), (req, res) => {
 
   if (parsed.data.decision === "APPROVED") {
     const credit = db.prepare("SELECT s.advance_amount amount,s.exchange_rate rate,c.balance FROM sales s JOIN customers c ON c.id=s.customer_id WHERE s.id=?").get(approval.entity_id) as {amount:number;rate:number;balance:number};
-    if (credit.amount * credit.rate > Math.max(0,-credit.balance)+0.01) return res.status(409).json({message:"Cari avans bakiyesi değişti. Sipariş için düzeltme isteyin."});
+    if (Number((credit.amount * credit.rate).toFixed(2)) > Number(Math.max(0,-credit.balance).toFixed(2))) return res.status(409).json({message:"Cari avans bakiyesi değişti. Sipariş için düzeltme isteyin."});
   }
   const saleStatus =
     parsed.data.decision === "APPROVED"
@@ -3110,7 +3110,7 @@ app.post("/api/instruments/:id/endorse", allow("ADMIN", "ACCOUNTING"), (req, res
   if (!counterparty || !counterparty.is_supplier) return res.status(400).json({ message: "Ciro yapılacak cari aktif bir tedarikçi olmalıdır." });
   const settlementTry = Number((parsed.data.settlementAmount * instrument.exchange_rate).toFixed(2));
   if (counterparty.balance >= 0) return res.status(409).json({ message: `${counterparty.name} carisinde kapatılabilecek açık tedarikçi borcu bulunmuyor.` });
-  if (settlementTry > Math.abs(counterparty.balance) + 0.01) return res.status(409).json({ message: `Mahsup tutarı açık tedarikçi borcunu aşıyor. En fazla ${Math.abs(counterparty.balance).toFixed(2)} TL kapatılabilir.` });
+  if (settlementTry > Number(Math.abs(counterparty.balance).toFixed(2))) return res.status(409).json({ message: `Mahsup tutarı açık tedarikçi borcunu aşıyor. En fazla ${Math.abs(counterparty.balance).toFixed(2)} TL kapatılabilir.` });
   transaction(() => {
     const movement = db.prepare(`INSERT INTO instrument_movements (instrument_id,from_status,to_status,counterparty,movement_date,note,created_by,movement_kind,counterparty_customer_id,settlement_amount,cash_amount,finance_cost,document_reference) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(instrument.id,instrument.status,"ENDORSED",counterparty.name,parsed.data.transactionDate,parsed.data.note||null,req.user.id,"ENDORSEMENT",counterparty.id,parsed.data.settlementAmount,0,0,parsed.data.documentReference);
     db.prepare("UPDATE negotiable_instruments SET status='ENDORSED',current_holder=? WHERE id=?").run(counterparty.name,instrument.id);

@@ -603,3 +603,16 @@ button.metric { width: 100%; }
 .permission-fields{border:0;padding:0;margin:0;min-width:0}
 
 .audit-email{display:block;overflow-wrap:anywhere;font-size:12px;color:var(--muted,#667085)}
+
+/* Split methods use the full form width; the jump bar stays within reach. */
+.split-payment-plan{display:flex;flex-direction:column;gap:16px;min-width:0;margin-top:16px}
+.payment-jump-nav{position:sticky;top:12px;z-index:5;display:flex;flex-wrap:wrap;gap:8px;padding:12px;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 4px 16px #20202710}
+.payment-jump-nav .mini-btn{display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between}
+.split-payment-plan .payment-type-plan{margin:0;padding:18px;background:#fff;scroll-margin-top:150px;min-width:0}
+.split-payment-plan .payment-type-plan:focus{outline:2px solid var(--red,#e60032);outline-offset:3px}
+.split-payment-plan summary{display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;list-style:none;padding:0 0 14px;border-bottom:1px solid var(--line)}
+.split-payment-plan summary::after{content:'⌄';font-size:20px}.split-payment-plan details:not([open]) summary::after{content:'›'}
+.split-payment-plan summary span{margin-left:auto;color:var(--muted);font-size:12px}
+.split-payment-plan .currency-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;align-items:end;margin:14px 0;padding-bottom:14px;border-bottom:1px solid var(--line)}
+.split-payment-plan .currency-row .field{margin:0;min-width:0}.split-payment-plan .currency-row input{min-width:0;width:100%}
+@media(max-width:760px){.payment-jump-nav{top:0}.payment-jump-nav .mini-btn{flex:1 1 140px}.split-payment-plan .currency-row{grid-template-columns:minmax(0,1fr)}.split-payment-plan summary{flex-wrap:wrap}.split-payment-plan .payment-type-plan{scroll-margin-top:220px}}

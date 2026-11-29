@@ -1,6 +1,6 @@
 export type SelectedPaymentRow = { paymentType: string; dueDate: string; amount: number };
 export const paymentChoices = [
-  ["CASH", "Nakit"], ["CREDIT_CARD", "Kredi kartı"], ["BANK_TRANSFER", "Havale / EFT"],
+  ["CASH", "Nakit"], ["CREDIT_CARD", "Kredi kartı"], ["BANK_TRANSFER", "Havale / EFT"], ["OPEN_ACCOUNT", "Evraksız alacak"],
   ["CHECK", "Çek"], ["PROMISSORY_NOTE", "Senet"],
 ] as const;
 export function removePaymentMethod<T extends SelectedPaymentRow>(rows: T[], type: string): T[] {

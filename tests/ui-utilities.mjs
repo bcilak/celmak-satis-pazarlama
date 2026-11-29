@@ -88,3 +88,12 @@ console.log('PASS: all current audit actions have readable Turkish labels; unkno
 
 assert.equal(finance.isReceivedPayment({transactionType:'BANK_RECEIPT',credit:4,isReversed:1}),false);
 console.log('PASS: reversed collections cannot remain in the last-payment summary');
+
+const openingValues=await import('../src/openingBalanceValues.ts');
+for(const amount of [0.01,0.5,0.99,-0.01,-0.5,-0.99])assert.equal(openingValues.isZeroOpeningBalance(amount),false);
+assert.equal(openingValues.isZeroOpeningBalance(0.004),true);
+assert.equal(openingValues.parseOpeningAmount('0,50'),0.5);
+assert.equal(openingValues.parseOpeningAmount('-0.01'),-0.01);
+assert.equal(openingValues.parseOpeningAmount('1.234,56'),1234.56);
+assert.equal(openingValues.parseOpeningAmount('1e999'),'invalid');
+console.log('PASS: imported sub-lira debts and advances retain cents; overflowing amounts rejected');

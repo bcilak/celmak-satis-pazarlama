@@ -580,17 +580,18 @@ export function migrate() {
   // Rebuild CHECK constraints without changing IDs or dependent foreign keys.
   for (const table of ['payment_schedules', 'receipts']) {
     const schema = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name=?").get(table) as { sql: string }
-    if (schema.sql.includes("'CREDIT_CARD'")) continue
-    const indexes = db.prepare("SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name=? AND sql IS NOT NULL").all(table) as { sql: string }[]
+    if (schema.sql.includes("'CREDIT_CARD'") && (table !== 'payment_schedules' || schema.sql.includes("'OPEN_ACCOUNT'"))) continue
+    const schemaObjects = db.prepare("SELECT sql FROM sqlite_master WHERE type IN ('index','trigger') AND tbl_name=? AND sql IS NOT NULL").all(table) as { sql: string }[]
     db.exec('PRAGMA foreign_keys=OFF')
     try {
       transaction(() => {
-        const replacement = schema.sql.replace(/CREATE TABLE\s+(?:IF NOT EXISTS\s+)?["`]?\w+["`]?/i, `CREATE TABLE ${table}_new`).replace("'CASH'", "'CASH','CREDIT_CARD'")
-        db.exec(replacement)
+        const replacement = schema.sql.replace(/CREATE TABLE\s+(?:IF NOT EXISTS\s+)?["`]?\w+["`]?/i, `CREATE TABLE ${table}_new`).replace("'CASH'", schema.sql.includes("'CREDIT_CARD'") ? "'CASH'" : "'CASH','CREDIT_CARD'")
+        const updatedReplacement = table === "payment_schedules" && !replacement.includes("'OPEN_ACCOUNT'") ? replacement.replace("'BANK_TRANSFER'", "'BANK_TRANSFER','OPEN_ACCOUNT'") : replacement
+        db.exec(updatedReplacement)
         db.exec(`INSERT INTO ${table}_new SELECT * FROM ${table}`)
         db.exec(`DROP TABLE ${table}`)
         db.exec(`ALTER TABLE ${table}_new RENAME TO ${table}`)
-        for (const index of indexes) db.exec(index.sql)
+        for (const schemaObject of schemaObjects) db.exec(schemaObject.sql)
         if (db.prepare('PRAGMA foreign_key_check').all().length) throw new Error('Payment migration foreign key failure')
       })
     } finally { db.exec('PRAGMA foreign_keys=ON') }

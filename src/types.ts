@@ -192,6 +192,7 @@ export const paymentMethodLabels: Record<string, string> = {
   MIXED: "Peşinat + evrak",
   CREDIT_CARD: "Kredi kartı",
   BANK_TRANSFER: "Havale / EFT",
+  OPEN_ACCOUNT: "Evraksız alacak",
   PROMISSORY_NOTE: "Senet",
 };
 export const VAT_RATES = [0, 10, 20] as const;

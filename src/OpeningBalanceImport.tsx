@@ -1,3 +1,4 @@
+import { parseOpeningAmount as parseAmount, isZeroOpeningBalance } from "./openingBalanceValues";
 import { businessToday } from "./businessDate";
 import { useEffect, useMemo, useState, type ChangeEvent } from "react";
 import { NavLink } from "react-router-dom";
@@ -21,15 +22,6 @@ const fields: { key: Field; label: string; hint?: string; required?: boolean; gu
 ];
 const clean = (value: string) => value.replace(/\s+/g, " ").trim();
 const low = (value: string) => clean(value).toLocaleLowerCase("tr-TR");
-const ZERO = 1; // 1 TL altındaki kuruş / yuvarlama kalıntıları sıfır sayılır.
-
-function parseAmount(raw: string): number | null | "invalid" {
-  const value = clean(raw);
-  if (!value) return null;
-  if (/^-?\d+(\.\d+)?(e-?\d+)?$/i.test(value)) return Number(value);
-  if (/^-?[\d.]+(,\d+)?$/.test(value)) return Number(value.replace(/\./g, "").replace(",", "."));
-  return "invalid";
-}
 function parseDate(raw: string): string | undefined {
   const value = clean(raw);
   if (/^\d{4}-\d{2}-\d{2}/.test(value)) return value.slice(0, 10);
@@ -142,11 +134,11 @@ export function OpeningBalanceImport() {
       else {
         const d = typeof debit === "number" ? debit : 0;
         const c = typeof credit === "number" ? credit : 0;
-        if (Math.abs(d) >= ZERO && Math.abs(c) >= ZERO) problem = "Borç ve alacak birlikte dolu (alacak sütununda tarih olabilir)";
+        if (!isZeroOpeningBalance(d) && !isZeroOpeningBalance(c)) problem = "Borç ve alacak birlikte dolu (alacak sütununda tarih olabilir)";
         amount = d - Math.abs(c);
       }
       const note = [clean(cell(cells, "note")), clean(cell(cells, "rep"))].filter((v) => v && !/^\d{4}-\d{2}-\d{2}$/.test(v)).join(" · ") || undefined;
-      rows.push({ index, section: current, name, amount: Number(amount.toFixed(2)), zero: Math.abs(amount) < ZERO, problem, hidden: hiddenSet.has(index - 1), lastDate: parseDate(cell(cells, "date")), note: note?.slice(0, 480), candidates: rankCandidates(name, customerIndex) });
+      rows.push({ index, section: current, name, amount: Number(amount.toFixed(2)), zero: isZeroOpeningBalance(amount), problem, hidden: hiddenSet.has(index - 1), lastDate: parseDate(cell(cells, "date")), note: note?.slice(0, 480), candidates: rankCandidates(name, customerIndex) });
     });
     // Başlıksız bölümlere ilk ve son satırdaki adlardan bir başlık ver.
     for (const section of sections)
@@ -300,7 +292,7 @@ export function OpeningBalanceImport() {
               ))}
             </div>
             <label className="check-field"><input type="checkbox" checked={createZero} onChange={(e) => setCreateZero(e.target.checked)} /> Bakiyesi olmayan (sıfır) satırları da yeni cari olarak aç</label>
-            <small className="muted-note">1 TL altındaki kuruş farkları sıfır sayılır. Borç sütunu = carinin bize borcu; alacak sütunu = carinin avansı (eksi ya da artı yazılmış olsun, avans olarak alınır).</small>
+            <small className="muted-note">Tutarlar kuruş hassasiyetinde aktarılır. Borç sütunu = carinin bize borcu; alacak sütunu = carinin avansı (eksi ya da artı yazılmış olsun, avans olarak alınır).</small>
           </section>
 
           {sections.length > 1 && (
