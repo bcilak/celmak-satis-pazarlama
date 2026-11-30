@@ -305,3 +305,6 @@
   outline: 2px solid #e6002d;
   outline-offset: -2px;
 }
+
+.order-sort-select { min-width: 0; max-width: 100%; flex: 0 1 330px; }
+.order-sort-select select { min-width: 0; max-width: 100%; width: 100%; }

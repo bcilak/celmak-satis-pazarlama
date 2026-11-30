@@ -1,3 +1,5 @@
+import { OrderSortSelect } from "./OrderSortSelect";
+import { defaultOrderSort, readOrderSort, sortOrders, orderDateRange, orderSortHints } from "./orderSorting";
 import { scopeNavigationHref } from "./scopeNavigation";
 import { filterShipments } from "./shipmentFilters";
 import { prepareOrderCopy } from "./orderCopy";
@@ -473,7 +475,9 @@ function Dashboard({ user }: { user: User }) {
       created_at: string;
     }[];
   };
-  const {data,error:dashboardError,reload:reloadDashboard}=useRemoteResource<DashboardData>("/dashboard");
+  const [dashboardParams,setDashboardParams]=useSearchParams();
+  const dashboardSort=readOrderSort(dashboardParams.get("siparisSirala"));
+  const {data,error:dashboardError,reload:reloadDashboard}=useRemoteResource<DashboardData>("/dashboard?sort="+dashboardSort);
   if(dashboardError)return <ListLoadStatus loading={false} error={dashboardError} onRetry={reloadDashboard}/>;
   if (!data)
     return (
@@ -534,7 +538,8 @@ function Dashboard({ user }: { user: User }) {
       </div>
       <div className="dashboard-grid">
         <section className="panel">
-          <PanelTitle title="Son siparişler" link="/satislar" />
+          <PanelTitle title={dashboardSort==="DATE_ASC"?"En eski siparişler":dashboardSort==="CREATED_ASC"?"İlk eklenen siparişler":dashboardSort==="AMOUNT_DESC"?"Tutarı en yüksek siparişler":dashboardSort==="AMOUNT_ASC"?"Tutarı en düşük siparişler":"Son siparişler"} link={`/satislar?sirala=${dashboardSort}`} />
+          <div className="toolbar"><OrderSortSelect value={dashboardSort} onChange={value=>{const next=new URLSearchParams(dashboardParams);if(value===defaultOrderSort)next.delete("siparisSirala");else next.set("siparisSirala",value);setDashboardParams(next);}}/><small>{orderSortHints[dashboardSort]} İlk 6 sipariş gösterilir.</small></div>
           <SaleTable sales={data.recent} />
         </section>
         <section className="panel">
@@ -1283,6 +1288,7 @@ function CustomerDetail({user}:{user:User}) {
 
 function Sales({ user }: { user: User }) {
   const [saleParams, setSaleParams] = useSearchParams();
+  const saleSort=readOrderSort(saleParams.get("sirala"));
   const saleFilter = saleParams.get("durum") || "ALL";
   const saleQuery=saleParams.get("ara")||"";
   const from=saleParams.get("baslangic")||"";
@@ -1301,10 +1307,11 @@ function Sales({ user }: { user: User }) {
       setMessage((e as Error).message);
     }
   };
-  const filtered=sales.filter(x=>{
+  const filtered=sortOrders(sales.filter(x=>{
     const date=(x.orderDate||x.createdAt).slice(0,10);
     return (saleFilter==="ALL"||(saleFilter==="APPROVED_TOTAL"?["APPROVED","COMPLETED"].includes(x.status):x.status===saleFilter))&&matchesWords(`${x.number} ${x.customerName} ${x.createdBy} ${paymentMethodLabels[x.paymentMethod]||x.paymentMethod}`,saleQuery)&&(!from||date>=from)&&(!to||date<=to);
-  });
+  }),saleSort);
+  const setPeriod=(kind:"MONTH"|"YEAR"|"LAST_30")=>{const range=orderDateRange(kind,istanbulToday());const next=new URLSearchParams(saleParams);next.set("baslangic",range.from);next.set("bitis",range.to);next.delete("sayfa");setSaleParams(next);};
   const pageSize=25;
   const page=Math.max(1,Math.min(Math.trunc(Number(saleParams.get("sayfa")))||1,Math.ceil(filtered.length/pageSize)||1));
   const exportOrders=()=>downloadCsv('celmak-siparisler.csv',["Sipariş","Cari","Sipariş tarihi","Durum","Ödeme yöntemi","Para birimi","Tutar"],filtered.map(x=>[x.number,x.customerName,(x.orderDate||x.createdAt).slice(0,10),statusLabels[x.status]||x.status,paymentMethodLabels[x.paymentMethod]||x.paymentMethod,x.currency,x.grandTotal]));
@@ -1333,10 +1340,12 @@ function Sales({ user }: { user: User }) {
           <label className="search-input"><Search/><input aria-label="Sipariş ara" placeholder="Sipariş no, cari veya oluşturan kişi…" value={saleQuery} onChange={e=>updateFilters("ara",e.target.value)}/></label>
           <label className="field"><span>Başlangıç</span><input type="date" value={from} max={to||undefined} onChange={e=>updateFilters("baslangic",e.target.value)}/></label>
           <label className="field"><span>Bitiş</span><input type="date" value={to} min={from||undefined} onChange={e=>updateFilters("bitis",e.target.value)}/></label>
+          <OrderSortSelect value={saleSort} onChange={value=>updateFilters("sirala",value===defaultOrderSort?"":value)}/>
           <span>{filtered.length} / {sales.length} sipariş</span>
           <button type="button" className="mini-btn" disabled={!filtered.length} onClick={exportOrders}>Excel için CSV indir</button>
-          {(saleQuery||from||to||saleFilter!=="ALL")&&<button type="button" className="mini-btn" onClick={()=>setSaleParams({})}>Filtreleri temizle</button>}
+          {(saleQuery||from||to||saleFilter!=="ALL"||saleSort!==defaultOrderSort)&&<button type="button" className="mini-btn" onClick={()=>setSaleParams({})}>Filtreleri temizle</button>}
         </div>
+        <div className="toolbar"><span>Hızlı dönem:</span><button type="button" className="mini-btn" onClick={()=>setPeriod("MONTH")}>Bu ay</button><button type="button" className="mini-btn" onClick={()=>setPeriod("LAST_30")}>Son 30 gün</button><button type="button" className="mini-btn" onClick={()=>setPeriod("YEAR")}>Bu yıl</button><small>Hızlı dönemler sipariş tarihini kullanır. {orderSortHints[saleSort]}</small></div>
         {from&&to&&from>to&&<p className="error-box">Başlangıç tarihi bitişten sonra olamaz.</p>}
         <SaleTable
           sales={filtered.slice((page-1)*pageSize,page*pageSize)}
@@ -1380,7 +1389,7 @@ function SaleTable({
               <tr key={s.id}>
                 <td>
                   <NavLink className="sale-detail-link" to={`/satislar/${s.id}`}>{s.number}</NavLink>
-                  <small title={`Sisteme giriş: ${formatDate(s.createdAt)}`}>{s.orderDate ? dateOnly(s.orderDate) : formatDate(s.createdAt)}{s.orderDate && s.orderDate < s.createdAt.slice(0, 10) ? " · geçmiş tarihli" : ""}</small>
+                  <small title={`Sisteme ilk oluşturulma: ${formatDate(s.createdAt)}`}>Sipariş tarihi: {s.orderDate ? dateOnly(s.orderDate) : formatDate(s.createdAt)}{s.orderDate && s.orderDate < s.createdAt.slice(0, 10) ? " · geçmiş tarihli" : ""}</small>
                 </td>
                 <td>{s.customerName}</td>
                 <td className="amount">

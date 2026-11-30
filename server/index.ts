@@ -1,3 +1,4 @@
+import { orderSortSql } from "../src/orderSorting.ts";
 import { shipmentQuantityGroups } from "./shipmentQuantities.ts";
 import { registerWorkspace } from "./workspace.ts";
 import { customerAccountTransactions } from "./customerAccount.ts";
@@ -924,7 +925,7 @@ app.get("/api/dashboard", (req, res) => {
     .prepare(
       `SELECT s.id, s.number, s.status, s.grand_total grandTotal, s.currency, s.exchange_rate exchangeRate, s.order_kind orderKind, s.created_at createdAt, COALESCE(s.order_date,date(s.created_at)) orderDate,
     c.name customerName, u.name createdBy FROM sales s JOIN customers c ON c.id=s.customer_id JOIN users u ON u.id=s.created_by
-    WHERE ${customerScope(req)} ORDER BY s.id DESC LIMIT 6`,
+    WHERE ${customerScope(req)} ORDER BY ${orderSortSql(req.query.sort)} LIMIT 6`,
     )
     .all();
   const notifications = db
@@ -1108,7 +1109,7 @@ app.get("/api/customers/:id", (req, res) => {
       `SELECT s.id,s.number,s.status,s.order_kind orderKind,s.payment_method paymentMethod,s.grand_total grandTotal,s.currency,s.exchange_rate exchangeRate,s.instrument_type instrumentType,s.instrument_count instrumentCount,s.created_at createdAt,COALESCE(s.order_date,date(s.created_at)) orderDate,
     c.name customerName,c.code customerCode,u.name createdBy,
     (SELECT COALESCE(SUM(si.quantity),0) FROM sale_items si WHERE si.sale_id=s.id) totalQuantity
-    FROM sales s JOIN customers c ON c.id=s.customer_id JOIN users u ON u.id=s.created_by WHERE s.customer_id=? ORDER BY s.id DESC`,
+    FROM sales s JOIN customers c ON c.id=s.customer_id JOIN users u ON u.id=s.created_by WHERE s.customer_id=? ORDER BY ${orderSortSql(undefined)}`,
     )
     .all(id);
   const schedules = db
@@ -1886,7 +1887,7 @@ app.get("/api/sales", (req, res) => {
       `SELECT s.id, s.number, s.status, s.payment_method paymentMethod,
     s.grand_total grandTotal, s.currency, s.exchange_rate exchangeRate, s.instrument_type instrumentType,
     s.instrument_count instrumentCount, s.created_at createdAt, COALESCE(s.order_date,date(s.created_at)) orderDate, s.order_kind orderKind, c.name customerName, c.code customerCode,
-    u.name createdBy FROM sales s JOIN customers c ON c.id=s.customer_id JOIN users u ON u.id=s.created_by WHERE ${customerScope(req)} ORDER BY s.id DESC`,
+    u.name createdBy FROM sales s JOIN customers c ON c.id=s.customer_id JOIN users u ON u.id=s.created_by WHERE ${customerScope(req)} ORDER BY ${orderSortSql(req.query.sort)}`,
     )
     .all();
   res.json(sales);
