@@ -245,7 +245,7 @@ type SaleDoc = {
     subtotal: number; vatTotal: number; grandTotal: number; downPayment: number; advanceAmount: number;
     currency: string; exchangeRate: number; createdAt: string; orderDate?: string; approvedAt?: string | null;
     customerId: number; customerCode: string; customerName: string; customerTaxNumber?: string; customerTaxOffice?: string; customerPhone?: string; customerEmail?: string; customerCity?: string; customerDistrict?: string; customerAddress?: string;
-    createdBy: string; approvalAssignee?: string;
+    formName?: string | null; createdBy: string; approvalAssignee?: string;
   };
   items: { id: number; productId: number; code: string; name: string; unit: string; model?: string; productGroup?: string; quantity: number; unitPrice: number; vatRate: number; lineTotal: number; shippedQuantity: number; deliveredQuantity?:number; returnedQuantity: number }[];
   schedule: { id: number; sequenceNo: number; paymentType: string; dueDate: string; amount: number; paidAmount: number; currency: string; status: string; instrumentId?: number | null; instrumentNumber?: string | null; instrumentStatus?: string | null }[];
@@ -270,7 +270,8 @@ export function SalePrint() {
   }, [id]);
   if (error) return <div className="error-box">{error}</div>;
   if (!data) return <div className="loading">Sipariş formu hazırlanıyor…</div>;
-  if (!confirmedName) return (
+  const printedName=data.sale.formName?.trim()||confirmedName;
+  if (!printedName) return (
     <section className="panel no-print">
       <h1>Sipariş formunda hangi isim yer alsın?</h1>
       <p>Formun altındaki isim alanına yazılacak kişiyi girin. Bu seçim siparişi sistemde oluşturan kullanıcı bilgisini değiştirmez.</p>
@@ -298,8 +299,8 @@ export function SalePrint() {
   return (
     <PrintFrame title={`${s.number} sipariş formu`} fileName={`${s.number} Siparis Formu`}>
       <div className="no-print" style={{ marginBottom: 16 }}>
-        <span>Formdaki isim: <b>{confirmedName}</b> </span>
-        <button type="button" className="mini-btn" onClick={() => setConfirmedName("")}>İsmi değiştir</button>
+        <span>Formdaki isim: <b>{printedName}</b> </span>
+        {!data.sale.formName&&<button type="button" className="mini-btn" onClick={() => setConfirmedName("")}>İsmi değiştir</button>}
       </div>
       <div className="order-form">
         <header className="of-head">
@@ -365,7 +366,7 @@ export function SalePrint() {
               </td>
               <td>TOPLAM</td><td className="num"><b>{money(s.grandTotal, cur)}</b></td></tr>
             <tr className="of-tall"><td>BAKİYE:</td><td className="num">{money(remaining, cur)}</td></tr>
-            <tr><td rowSpan={3} className="center of-last">{confirmedName.toLocaleUpperCase("tr-TR")} </td>
+            <tr><td rowSpan={3} className="center of-last">{printedName.toLocaleUpperCase("tr-TR")} </td>
               <td rowSpan={3} className="of-approval of-last"><b>MÜŞTERİ ONAYI:</b></td>
               <td>ARA TOPLAM</td><td className="num">{money(s.subtotal, cur)}</td></tr>
             <tr><td>{vatLabel}</td><td className="center">DAHİL <small>({money(s.vatTotal, cur)})</small></td></tr>

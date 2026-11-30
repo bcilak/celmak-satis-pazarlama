@@ -1829,6 +1829,7 @@ app.post("/api/products/custom", allow("ADMIN", "SALES"), (req, res) => {
 });
 
 const saleSchema = z.object({
+  formName: z.string().trim().min(1).max(100).optional(),
   orderKind: z.enum(["MACHINE", "SPARE_PART"]).default("MACHINE"),
   advanceAmount: z.number().min(0).multipleOf(0.01).default(0),
   customerId: z.number().int().positive(),
@@ -1886,7 +1887,7 @@ export function selectableApprovalAssignees<T extends { name: string }>(users: T
 app.get("/api/approval-assignees", allow("SALES","ADMIN"), (req,res)=>res.json(selectableApprovalAssignees(db.prepare("SELECT id,name,email FROM users WHERE role='ADMIN' AND active=1 AND id<>? ORDER BY name").all(req.user.id) as {id:number;name:string;email:string}[])));
 
 app.get("/api/sales/:id/detail", (req,res)=>{
-  const id=Number(req.params.id);const sale=db.prepare(`SELECT s.id,s.number,s.status,s.note,s.order_kind orderKind,s.advance_amount advanceAmount,s.approval_assignee_id approvalAssigneeId,s.instrument_type instrumentType,s.payment_method paymentMethod,s.card_installments cardInstallments,s.overpayment_amount overpaymentAmount,s.overpayment_policy overpaymentPolicy,s.shortfall_amount shortfallAmount,s.shortfall_policy shortfallPolicy,s.subtotal,s.vat_total vatTotal,s.grand_total grandTotal,s.down_payment downPayment,s.currency,s.exchange_rate exchangeRate,s.created_at createdAt,COALESCE(s.order_date,date(s.created_at)) orderDate,s.approved_at approvedAt,c.id customerId,c.code customerCode,c.name customerName,c.tax_number customerTaxNumber,c.tax_office customerTaxOffice,c.phone customerPhone,c.email customerEmail,c.city customerCity,c.district customerDistrict,c.address customerAddress,u.name createdBy,a.name approvalAssignee FROM sales s JOIN customers c ON c.id=s.customer_id JOIN users u ON u.id=s.created_by LEFT JOIN users a ON a.id=s.approval_assignee_id WHERE s.id=?`).get(id);
+  const id=Number(req.params.id);const sale=db.prepare(`SELECT s.id,s.number,s.status,s.note,s.form_name formName,s.order_kind orderKind,s.advance_amount advanceAmount,s.approval_assignee_id approvalAssigneeId,s.instrument_type instrumentType,s.payment_method paymentMethod,s.card_installments cardInstallments,s.overpayment_amount overpaymentAmount,s.overpayment_policy overpaymentPolicy,s.shortfall_amount shortfallAmount,s.shortfall_policy shortfallPolicy,s.subtotal,s.vat_total vatTotal,s.grand_total grandTotal,s.down_payment downPayment,s.currency,s.exchange_rate exchangeRate,s.created_at createdAt,COALESCE(s.order_date,date(s.created_at)) orderDate,s.approved_at approvedAt,c.id customerId,c.code customerCode,c.name customerName,c.tax_number customerTaxNumber,c.tax_office customerTaxOffice,c.phone customerPhone,c.email customerEmail,c.city customerCity,c.district customerDistrict,c.address customerAddress,u.name createdBy,a.name approvalAssignee FROM sales s JOIN customers c ON c.id=s.customer_id JOIN users u ON u.id=s.created_by LEFT JOIN users a ON a.id=s.approval_assignee_id WHERE s.id=?`).get(id);
   if(!sale)return res.status(404).json({message:"Satış bulunamadı."});
   const items=db.prepare(`SELECT si.id,si.product_id productId,p.code,p.name,p.unit,p.manufacturer_model model,p.product_group productGroup,p.part_category partCategory,p.is_custom isCustom,si.quantity,si.unit_price unitPrice,si.vat_rate vatRate,si.line_total lineTotal,
     (SELECT COALESCE(SUM(shi.quantity),0) FROM shipment_items shi JOIN shipments sh ON sh.id=shi.shipment_id WHERE shi.sale_item_id=si.id AND sh.status<>'CANCELLED') shippedQuantity,
@@ -2382,6 +2383,7 @@ const saveSale = (req: Request, res: Response) => {
           input.approvalAssigneeId ?? null,
         );
       const saleId = Number(result.lastInsertRowid);
+      if(input.formName!==undefined)db.prepare("UPDATE sales SET form_name=? WHERE id=?").run(input.formName,saleId);
       const number = previous?.number ?? `SAT-${new Date().getFullYear()}-${String(saleId).padStart(6, "0")}`;
       db.prepare("UPDATE sales SET order_kind=?,advance_amount=?,card_installments=?,order_date=?,exchange_rate_date=? WHERE id=?").run(input.orderKind,input.advanceAmount,input.paymentMethod==="CREDIT_CARD"?(input.cardInstallments??1):null,orderDate,orderDate,saleId);
       db.prepare("UPDATE sales SET number=?,overpayment_amount=?,overpayment_policy=?,shortfall_amount=?,shortfall_policy=? WHERE id=?").run(number, overpaymentAmount, overpaymentAmount>0?"CREDIT_BALANCE":null, shortfallAmount, shortfallAmount>0?(input.shortfallPolicy||null):null, saleId);

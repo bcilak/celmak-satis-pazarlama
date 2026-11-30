@@ -1478,6 +1478,7 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
   const [products, setProducts] = useState<Product[]>([]);
   const [config, setConfig] = useState<Config>({ rates: [] });
   const [assignees,setAssignees]=useState<Assignee[]>([]);
+  const [formName,setFormName]=useState("");
   const [approvalAssigneeId,setApprovalAssigneeId]=useState(0);
   const [customerId, setCustomerId] = useState(()=>Number(searchParams.get("customerId"))||0);
   const [lines, setStoredLines] = useState<
@@ -1533,13 +1534,13 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
       setProducts(p);
       setConfig(conf);
       setAssignees(approvers);setApprovalAssigneeId(approvers[0]?.id||0);
-      if(editId) return api<{sale:{customerId:number;status:string;paymentMethod:string;cardInstallments?:number|null;downPayment:number;advanceAmount:number;currency:string;exchangeRate:number;approvalAssigneeId:number;instrumentType:string;orderKind:string;note:string};items:{productId:number;code:string;name:string;unit:string;partCategory:string;isCustom?:number;quantity:number;unitPrice:number;vatRate:number;lineTotal:number}[];schedule:{sequenceNo:number;paymentType:string;dueDate:string;amount:number}[]}&{sale:{orderDate?:string;createdAt:string}}>(`/sales/${editId}/detail`).then(d=>{
+      if(editId) return api<{sale:{formName?:string|null;customerId:number;status:string;paymentMethod:string;cardInstallments?:number|null;downPayment:number;advanceAmount:number;currency:string;exchangeRate:number;approvalAssigneeId:number;instrumentType:string;orderKind:string;note:string};items:{productId:number;code:string;name:string;unit:string;partCategory:string;isCustom?:number;quantity:number;unitPrice:number;vatRate:number;lineTotal:number}[];schedule:{sequenceNo:number;paymentType:string;dueDate:string;amount:number}[]}&{sale:{orderDate?:string;createdAt:string}}>(`/sales/${editId}/detail`).then(d=>{
         if(!["DRAFT","REVISION_REQUESTED"].includes(d.sale.status)) throw new Error("Bu sipariş düzenlenemez.");
         // Katalog dışı ürünler katalog listesinde yoktur; siparişteki bilgiden yeniden kurulur.
         const known=new Set(p.map(x=>x.id));
         const extra=d.items.filter(i=>!known.has(i.productId)).map(i=>({id:i.productId,code:i.code,name:i.name,unit:i.unit,partCategory:i.partCategory,unitPrice:0,minimumPrice:0,vatRate:i.vatRate,stockQuantity:0,manualPrice:1,stockTracking:0,isCustom:i.isCustom??1}));
         if(extra.length)setProducts([...p,...extra]);
-        setCustomerId(d.sale.customerId);setOrderDate(d.sale.orderDate||d.sale.createdAt.slice(0,10));setPayment(d.sale.paymentMethod);setCardInstallments(d.sale.cardInstallments||1);setDown(d.sale.downPayment);setAdvanceAmount(d.sale.advanceAmount);setCurrency(d.sale.currency);setExchangeRate(d.sale.exchangeRate);setApprovalAssigneeId(approvers.some(x=>x.id===d.sale.approvalAssigneeId)?d.sale.approvalAssigneeId:approvers[0]?.id||0);setInstrumentType(d.sale.instrumentType||"CHECK");setOrderKind(d.sale.orderKind);setNote(d.sale.note||"");
+        setFormName(d.sale.formName||"");setCustomerId(d.sale.customerId);setOrderDate(d.sale.orderDate||d.sale.createdAt.slice(0,10));setPayment(d.sale.paymentMethod);setCardInstallments(d.sale.cardInstallments||1);setDown(d.sale.downPayment);setAdvanceAmount(d.sale.advanceAmount);setCurrency(d.sale.currency);setExchangeRate(d.sale.exchangeRate);setApprovalAssigneeId(approvers.some(x=>x.id===d.sale.approvalAssigneeId)?d.sale.approvalAssigneeId:approvers[0]?.id||0);setInstrumentType(d.sale.instrumentType||"CHECK");setOrderKind(d.sale.orderKind);setNote(d.sale.note||"");
         // Formda fiyat KDV dahil gösterilir: satır toplamı / miktar.
         setStoredLines(d.items.map(({productId,quantity,vatRate,lineTotal})=>({productId,quantity,unitPrice:Number((lineTotal/quantity).toFixed(2)),vatRate:normalizeVat(vatRate)})));
         setSplitRows(d.schedule.filter(x=>x.sequenceNo>0).map(x=>({paymentType:x.paymentType,dueDate:x.dueDate,amount:x.amount})));
@@ -1725,6 +1726,7 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
     e?.preventDefault();
     setError("");
     if(busy)return;
+    if(!formName.trim()){setError("Sipariş formunda yer alacak ad soyadı girin.");return;}
     if (!fullyFromAdvance && payment === "SPLIT" && (!splitRows.length || splitRows.some(row => row.amount <= 0 || !row.dueDate))) {
       setError("En az bir ödeme yöntemi seçin; her satır için tarih ve sıfırdan büyük tutar girin."); return;
     }
@@ -1750,6 +1752,7 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
           shortfallPolicy: shortagePolicy,
           currency,
           exchangeRate,
+          formName:formName.trim(),
           approvalAssigneeId:approvalAssigneeId||undefined,
           termInstallmentCount,
           instrumentType: !fullyFromAdvance && ["CHECK", "MIXED"].includes(payment)
@@ -1841,6 +1844,7 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
                   </div>
                 </div>
               )}
+              <label className="field"><span>Sipariş formunda yer alacak ad soyad *</span><input required maxLength={100} value={formName} onChange={e=>{guard.markDirty();setFormName(e.target.value);}} placeholder="Ad soyad girin"/><small>Bu isim siparişle kaydedilir ve PDF formunda kullanılır. İşlemi yapan kullanıcı ayrıca kayıt altında tutulur.</small></label>
               <label className="field order-date-field">
                 <span>Sipariş tarihi</span>
                 <input type="date" required max={today} min="2000-01-01" value={orderDate} onChange={(e) => changeOrderDate(e.target.value)} />
@@ -2213,7 +2217,7 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
           )}
           <button
             className="primary-btn full"
-            disabled={busy || invalidAdvance || !customerId || !lines.length || lines.some(row=>row.quantity<=0||row.unitPrice<=0) || !approvalAssigneeId || advanceAmount<0 || advanceAmount*exchangeRate>Math.max(0,-(customer?.balance||0))+0.01 || ((payment==="SPLIT" && (!splitRows.length || splitRows.some(row=>row.amount<=0 || !row.dueDate))))}
+            disabled={busy || !formName.trim() || invalidAdvance || !customerId || !lines.length || lines.some(row=>row.quantity<=0||row.unitPrice<=0) || !approvalAssigneeId || advanceAmount<0 || advanceAmount*exchangeRate>Math.max(0,-(customer?.balance||0))+0.01 || ((payment==="SPLIT" && (!splitRows.length || splitRows.some(row=>row.amount<=0 || !row.dueDate))))}
           >
             {busy ? "Kaydediliyor…" : editId ? "Değişiklikleri kaydet" : "Taslağı oluştur"}
             <ChevronRight />

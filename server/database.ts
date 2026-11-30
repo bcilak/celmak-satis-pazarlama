@@ -422,6 +422,7 @@ export function migrate() {
   addColumn('products', 'manual_price', 'INTEGER NOT NULL DEFAULT 0')
   addColumn('products', 'stock_tracking', 'INTEGER NOT NULL DEFAULT 1')
   addColumn('products', 'catalog_source', 'TEXT')
+  addColumn('sales', 'form_name', 'TEXT')
   addColumn('sales', 'order_kind', "TEXT NOT NULL DEFAULT 'MACHINE'")
   addColumn('sales', 'advance_amount', 'REAL NOT NULL DEFAULT 0')
   addColumn('sales', 'overpayment_amount', 'REAL NOT NULL DEFAULT 0')

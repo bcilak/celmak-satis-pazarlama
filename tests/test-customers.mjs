@@ -21,7 +21,13 @@ try {
  const adminCookie=cookie;
  const salesLogin=await fetch('http://local/api/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:'selin@celmak.com',password:'Celmak!2026'})});
  cookie=salesLogin.headers.getSetCookie().map(x=>x.split(';')[0]).join('; ');
- const sale=await request('/sales','POST',{customerId:id,orderKind:'SPARE_PART',paymentMethod:'SPLIT',paymentTermDays:30,downPayment:0,currency:'TRY',exchangeRate:1,approvalAssigneeId:2,items:[{productId:product.id,quantity:2,unitPrice:10,vatRate:0}],paymentSchedule:[{paymentType:'PROMISSORY_NOTE',dueDate:'2026-01-01',amount:20}]},201);
+ const orderInput={formName:'  Sarp Solaklar  ',customerId:id,orderKind:'SPARE_PART',paymentMethod:'SPLIT',paymentTermDays:30,downPayment:0,currency:'TRY',exchangeRate:1,approvalAssigneeId:2,items:[{productId:product.id,quantity:2,unitPrice:10,vatRate:0}],paymentSchedule:[{paymentType:'PROMISSORY_NOTE',dueDate:'2026-01-01',amount:20}]};
+ const sale=await request('/sales','POST',orderInput,201);
+ assert.equal((await request(`/sales/${sale.id}/detail`)).sale.formName,'Sarp Solaklar');
+ await request(`/sales/${sale.id}`,'PUT',{...orderInput,formName:'Başka İsim'});
+ assert.equal((await request(`/sales/${sale.id}/detail`)).sale.formName,'Başka İsim');
+ await request('/sales','POST',{...orderInput,formName:'   '},400);
+ await request('/sales','POST',{...orderInput,formName:'A'.repeat(101)},400);
  await request(`/sales/${sale.id}/submit`,'POST');
  cookie=adminCookie;
  const approval=(await request('/approvals')).find(a=>a.saleId===sale.id);
