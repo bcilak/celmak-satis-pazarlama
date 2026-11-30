@@ -2,6 +2,8 @@ import type { RevisionPreview } from "./RevisionReview";
 export type Role = "ADMIN" | "SALES" | "ACCOUNTING" | "SHIPPING" | "AUDITOR";
 export type User = { id: number; name: string; role: Role; email: string; permissions?:string[]; mustChangePassword?: number | boolean };
 export type Customer = {
+  active?: number;
+  isTest?: number;
   id: number;
   code: string;
   name: string;

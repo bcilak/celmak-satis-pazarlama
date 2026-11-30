@@ -298,6 +298,7 @@ function App() {
         </div>
       </aside>
       <main>
+        {sessionStorage.getItem("celmak-data-scope")&&sessionStorage.getItem("celmak-data-scope")!=="REAL"&&<p className="info-note" role="status">{sessionStorage.getItem("celmak-data-scope")==="TEST"?"Test verileri görüntüleniyor. Tutarlar gerçek hesaplara ait değildir.":"Tüm veriler görüntüleniyor. Toplamlara test carileri dahildir."}</p>}
         <header className="topbar">
           <button
             className="icon-btn mobile-menu"
@@ -307,6 +308,7 @@ function App() {
           </button>
           <div className="top-context"><span className="top-brand-label">ÇELMAK · KURUMSAL PORTAL</span><b>Satış ve Operasyon Yönetimi</b></div>
           <div className="top-actions">
+            <label className="field"><span>Veri kapsamı</span><select aria-label="Veri kapsamı" value={sessionStorage.getItem("celmak-data-scope")||"REAL"} onChange={e=>{sessionStorage.setItem("celmak-data-scope",e.target.value);window.location.reload();}}><option value="REAL">Gerçek cariler</option><option value="TEST">Test carileri</option><option value="ALL">Tüm cariler (test dahil)</option></select></label>
             <NotificationBell onPending={setPendingApprovals} />
             <div className="user-select">
               <div className="avatar">
@@ -591,7 +593,7 @@ function PanelTitle({ title, link }: { title: string; link?: string }) {
 
 function Customers({ user }: { user: User }) {
   const [customerParams, setCustomerParams] = useSearchParams();
-  const {items,loading,error,reload}=useRemoteList<Customer>("/customers");
+  const {items,loading,error,reload}=useRemoteList<Customer>(`/customers?includeInactive=${customerParams.get("pasif")==="true"}`);
   const query=customerParams.get("ara")||"";
   const customerType=customerParams.get("tur")||"ALL";
   const sort=customerParams.get("sirala")||"NAME";
@@ -653,6 +655,7 @@ function Customers({ user }: { user: User }) {
           {unbacked.length > 0 && user.permissions?.includes("SALES") && <NavLink className="text-btn unbacked-report-link" to="/raporlar/evraksiz">Evraksız alacak raporu <ChevronRight /></NavLink>}
           <select aria-label="Cari türü filtresi" value={customerType} onChange={e=>updateCustomerFilters("tur",e.target.value)}><option value="ALL">Tüm cari türleri</option><option value="CUSTOMER">Müşteriler</option><option value="DEALER">Bayiler</option><option value="SUPPLIER">Tedarikçiler</option></select>
           <select aria-label="Cari sıralaması" value={sort} onChange={e=>updateCustomerFilters("sirala",e.target.value)}><option value="NAME">Ada göre</option><option value="DEBT">Borcu en yüksek önce</option><option value="ADVANCE">Avansı en yüksek önce</option></select>
+          <label><input type="checkbox" checked={customerParams.get("pasif")==="true"} onChange={e=>updateCustomerFilters("pasif",e.target.checked?"true":"")}/> Pasif carileri de göster</label>
           <span>{shown.length} / {items.length} cari</span>
           <button type="button" className="mini-btn" disabled={!shown.length} onClick={()=>downloadCsv('celmak-cariler.csv',['Cari kodu','Cari adı','Türler','İl','İlçe','Telefon','E-posta','Bakiye (TL)'],shown.map(x=>[x.code,x.name,x.tags,x.city,x.district,x.phone,x.email,x.balance]))}>Excel için CSV indir</button>
           {(query||unbackedOnly||customerType!=="ALL"||sort!=="NAME")&&<button type="button" className="mini-btn" onClick={()=>setCustomerParams({})}>Filtreleri temizle</button>}
@@ -670,7 +673,7 @@ function Customers({ user }: { user: User }) {
                   {isBuyer(c.tags)?(c.riskLimit > 0 && c.balance > c.riskLimit ? "Limit aşıldı" : "Risk normal"):"Tedarikçi hesabı"}
                 </span>
               </div>
-              <h3>{c.name}{isBuyer(c.tags) && <UnbackedReceivableBadge balance={c.balance} />}</h3>
+              <h3>{c.name}{c.isTest ? " · Test carisi" : ""}{c.active===0 ? " · Pasif" : ""}{isBuyer(c.tags) && <UnbackedReceivableBadge balance={c.balance} />}</h3>
               <div className="account-tags">{(c.tags||"CUSTOMER").split(",").map(tag=><span key={tag}>{customerTagLabels[tag]||tag}</span>)}</div>
               <p>
                 {c.code}{c.city ? ` · ${[c.city, c.district].filter(Boolean).join(" / ")}` : ""}
@@ -972,6 +975,9 @@ function CustomerDetail({user}:{user:User}) {
     catch(error){if(request===shipmentRequest.current)setShipmentError(error instanceof Error?error.message:"Sevkiyat detayı yüklenemedi.");}
   };
   const navigate = useNavigate();
+  const [testChange,setTestChange]=useState<boolean|null>(null);
+  const [testSaving,setTestSaving]=useState(false);
+  const [testError,setTestError]=useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const [deleting, setDeleting] = useState(false);
@@ -1010,18 +1016,18 @@ function CustomerDetail({user}:{user:User}) {
     <>
       <PageHead
         eyebrow={`${c.code} · ${c.codeSource === "EXTERNAL" ? c.externalSystem || "ERP" : "ÇELMAK"}`}
-        title={c.name}
+        title={c.name+(c.isTest?" · Test carisi":"")+(c.active===0?" · Pasif":"")}
         description={`${[c.address, c.district, c.city].filter(Boolean).join(", ") || "Adres belirtilmedi"} · ${c.phone || "Telefon belirtilmedi"}`}
         action={
           <div className="head-actions">
-            {["ADMIN","SALES","ACCOUNTING","AUDITOR"].includes(user.role)&&<NavLink className="mini-btn" to={`/cari-hareketler?customerId=${c.id}`}>Hesap ve sevkiyat ekstresi</NavLink>}
-            {["ADMIN", "SALES", "ACCOUNTING"].includes(user.role) && (
+            {["ADMIN","SALES","ACCOUNTING","AUDITOR"].includes(user.role)&&<NavLink className="mini-btn" to={`/cari-hareketler?customerId=${c.id}&scope=${c.isTest?"TEST":"REAL"}`}>Hesap ve sevkiyat ekstresi</NavLink>}
+            {["ADMIN", "SALES", "ACCOUNTING"].includes(user.role) && c.active!==0 && (
               <NavLink className="mini-btn" to={`/musteriler/${c.id}/duzenle`}>
                 <Pencil />
                 Düzenle
               </NavLink>
             )}
-            {user.role === "ADMIN" && (
+            {user.role === "ADMIN" && c.active!==0 && (
               <button type="button" className="mini-btn danger-btn" onClick={() => { setConfirmDelete(true); setDeleteError(""); }}>
                 <Trash2 />
                 Sil
@@ -1030,13 +1036,20 @@ function CustomerDetail({user}:{user:User}) {
             <NavLink className="mini-btn" to={`/kiymetli-evrak?filtre=ALL&ara=${encodeURIComponent(c.name)}`}>
               Kıymetli evrak
             </NavLink>
-            <NavLink className="primary-btn" to={`/satislar/yeni?customerId=${c.id}`}>
+            {c.active!==0 && <NavLink className="primary-btn" to={`/satislar/yeni?customerId=${c.id}`}>
               <Plus />
               Yeni sipariş
-            </NavLink>
+            </NavLink>}
           </div>
         }
       />
+      {["ADMIN","SALES","ACCOUNTING"].includes(user.role)&&<section className="panel">
+        <label><input type="checkbox" checked={Boolean(c.isTest)} disabled={testSaving} onChange={e=>{setTestChange(e.target.checked);setTestError("");}}/> Test carisidir</label>
+        <p>Test carisinin geçmiş ve yeni işlemleri gerçek hesaplara ve raporlara dahil edilmez. Kayıtlar korunur.</p>
+        {c.active===0&&<p>Bu cari pasiftir. Geçmiş kayıtları görüntülenebilir; yeni işlem için kullanılamaz.</p>}
+        {testChange!==null&&<div role="alertdialog" aria-label="Test carisi durumu onayı"><p>{testChange?"Bu carinin tüm geçmiş ve yeni işlemleri gerçek hesaplardan çıkarılacak.":"Bu carinin tüm geçmiş ve yeni işlemleri gerçek hesaplara dahil edilecek."} Emin misiniz?</p><button className="mini-btn" disabled={testSaving} onClick={()=>setTestChange(null)}>Vazgeç</button><button className="primary-btn" disabled={testSaving} onClick={async()=>{setTestSaving(true);setTestError("");try{await api(`/customers/${id}/test-status`,{method:"PUT",body:JSON.stringify({isTest:testChange})});setTestChange(null);setDetailReload(x=>x+1);}catch(error){setTestError((error as Error).message);}finally{setTestSaving(false);}}}>{testSaving?"Kaydediliyor…":"Evet, uygula"}</button></div>}
+        {testError&&<p className="error-box" role="alert">{testError}</p>}
+      </section>}
       {confirmDelete && (
         <section className="panel delete-confirm" role="alertdialog" aria-label="Cari silme onayı">
           <Trash2 />

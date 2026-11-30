@@ -1,6 +1,6 @@
 import { normalizeSearch } from "../src/search.ts";
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
-export type ActivityFilters = {customerId?:number;from?:string;to?:string;kind?:string;method?:string;search?:string;page:number};
+export type ActivityFilters = {scope?:"REAL"|"TEST"|"ALL";customerId?:number;from?:string;to?:string;kind?:string;method?:string;search?:string;page:number};
 export function accountActivity(db:DatabaseSync, filter:ActivityFilters, exportAll=false) {
   db.function("activity_search",{deterministic:true},value=>normalizeSearch(String(value??"")));
   const customerWhere=filter.customerId ? "WHERE at.customer_id=?" : "";
@@ -39,7 +39,8 @@ export function accountActivity(db:DatabaseSync, filter:ActivityFilters, exportA
     LEFT JOIN sales s ON s.id=ni.sale_id LEFT JOIN users u ON u.id=im.created_by
     ${filter.customerId ? "WHERE ni.customer_id="+filter.customerId : ""}
   )`;
-  const conditions:string[]=[];
+  const scope=filter.scope === "ALL" ? "1=1" : `is_test=${filter.scope === "TEST" ? 1 : 0}`;
+  const conditions:string[]=[`customerId IN (SELECT id FROM customers WHERE ${scope})`];
   if(filter.from){conditions.push('date>=?');params.push(filter.from);}
   if(filter.to){conditions.push('date<=?');params.push(filter.to);}
   if(filter.kind && filter.kind!=='ALL'){conditions.push('kind=?');params.push(filter.kind);}
@@ -54,7 +55,7 @@ export function accountActivity(db:DatabaseSync, filter:ActivityFilters, exportA
   const rows=db.prepare(cte+` SELECT * FROM events`+where+` ORDER BY date DESC,kind DESC,CAST(substr(eventId,3) AS INTEGER) DESC${exportAll?"":" LIMIT 50 OFFSET ?"}`).all(...params,...(exportAll?[]:[(page-1)*50]));
   const quantities=db.prepare(cte+` SELECT UPPER(TRIM(COALESCE(NULLIF(TRIM(unit),''),'ADET'))) unit,ROUND(SUM(quantity),4) quantity FROM events`+where+(where?' AND':' WHERE')+` kind='SHIPMENT' AND status='DELIVERED' GROUP BY UPPER(TRIM(COALESCE(NULLIF(TRIM(unit),''),'ADET')))`).all(...params);
   const balanceParams:SQLInputValue[]=[];
-  const balanceCustomer=filter.customerId ? 'customer_id=?' : '1=1';if(filter.customerId)balanceParams.push(filter.customerId);
+  const balanceCustomer=(filter.customerId ? 'customer_id=?' : '1=1')+` AND customer_id IN (SELECT id FROM customers WHERE ${scope})`;if(filter.customerId)balanceParams.push(filter.customerId);
   const opening=filter.from ? (db.prepare(`SELECT ROUND(COALESCE(SUM(debit-credit),0),2) balance FROM account_transactions WHERE ${balanceCustomer} AND transaction_date<?`).get(...balanceParams,filter.from) as {balance:number}).balance : 0;
   const closing=(db.prepare(`SELECT ROUND(COALESCE(SUM(debit-credit),0),2) balance FROM account_transactions WHERE ${balanceCustomer}${filter.to?' AND transaction_date<=?':''}`).get(...balanceParams,...(filter.to?[filter.to]:[])) as {balance:number}).balance;
   return {rows,summary:{...summary,opening,closing,quantities},page,pageSize:50};

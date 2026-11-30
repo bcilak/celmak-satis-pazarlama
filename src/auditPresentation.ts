@@ -2,7 +2,7 @@ export const auditActionLabels:Record<string,string>={
  SALE_CREATED:'Sipariş oluşturuldu',SALE_UPDATED:'Sipariş güncellendi',SALE_SUBMITTED:'Sipariş onaya gönderildi',
  APPROVAL_APPROVED:'Sipariş onaylandı',APPROVAL_REJECTED:'Sipariş reddedildi',APPROVAL_REVISION_REQUESTED:'Düzeltme istendi',
  ACCESS_DENIED:'Yetkisiz erişim engellendi',MODULE_ACCESS_DENIED:'Ekran erişimi engellendi',
- CUSTOMER_CREATED:'Cari açıldı',CUSTOMER_UPDATED:'Cari güncellendi',CUSTOMER_DELETED:'Cari pasife alındı',CUSTOMER_NOTE_UPDATED:'Cari notu güncellendi',
+ CUSTOMER_TEST_STATUS_CHANGED:'Cari test durumu değiştirildi',CUSTOMER_CREATED:'Cari açıldı',CUSTOMER_UPDATED:'Cari güncellendi',CUSTOMER_DELETED:'Cari pasife alındı',CUSTOMER_NOTE_UPDATED:'Cari notu güncellendi',
  OPENING_BALANCE_POSTED:'Açılış bakiyesi işlendi',OPENING_BALANCE_CORRECTED:'Açılış bakiyesi düzeltildi',ADVANCE_BALANCE_ADJUSTED:'Avans bakiyesi düzeltildi',
  SALE_AMENDED:'Sipariş revize edildi',SALE_REVISION_SUBMITTED:'Sipariş revizyonu onaya gönderildi',SALE_REVISION_DECIDED:'Sipariş revizyon kararı verildi',
  SALE_RETURN_CREATED:'Sipariş iadesi alındı',SALE_OVERPAYMENT_CREDITED:'Fazla ödeme cari alacak / avans olarak kaydedildi',

@@ -460,6 +460,7 @@ export function migrate() {
   addColumn('users', 'permissions_configured', 'INTEGER NOT NULL DEFAULT 0')
   // Yöneticinin verdiği geçici parolayla giren kullanıcı önce kendi parolasını belirlemelidir.
   addColumn('users', 'must_change_password', 'INTEGER NOT NULL DEFAULT 0')
+  addColumn('customers', 'is_test', 'INTEGER NOT NULL DEFAULT 0')
   addColumn('customers', 'note', 'TEXT')
   addColumn('customers', 'district', 'TEXT')
   addColumn('customers', 'address', 'TEXT')

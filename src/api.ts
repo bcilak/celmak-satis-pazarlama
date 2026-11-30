@@ -1,5 +1,11 @@
 async function request(path:string, options?:RequestInit):Promise<Response> {
   const baseUrl = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
+  if(!options?.method || options.method === 'GET') {
+    const url=new URL(path,'http://local');
+    const scope=typeof sessionStorage==='undefined' ? 'REAL' : sessionStorage.getItem('celmak-data-scope')||'REAL';
+    if(scope!=='REAL'&&!url.searchParams.has('scope'))url.searchParams.set('scope',scope);
+    path=url.pathname+url.search;
+  }
   let response: Response
   try {
     response = await fetch(`${baseUrl}/api${path}`, {...options, credentials:'include', headers:{'content-type':'application/json',...(options?.headers||{})}})

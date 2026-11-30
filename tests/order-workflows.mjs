@@ -146,7 +146,7 @@ try {
  assert.match(blocked.message,/bakiyesi var/);
  await request(admin,`/customers/${miray.id}`,'DELETE');
  assert.ok(!(await request(sales,'/customers')).some(c=>c.id===miray.id));
- await request(sales,`/customers/${miray.id}`,'GET',undefined,404);
+ assert.equal((await request(sales,`/customers/${miray.id}`)).customer.active,0);
  await request(admin,`/customers/${miray.id}`,'DELETE',undefined,404);
  // Silinen adla yeniden içe aktarma yapılabilir (yeni cari kodu alır).
  const reimported=await request(sales,'/customers/import','POST',{tags:['DEALER'],rows:[{name:'MİRAY TARIM LTD.'}]},201);

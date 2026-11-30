@@ -746,7 +746,7 @@ app.get("/api/session", (req, res) => {
 app.get("/api/notifications", (req, res) => {
   const items = db.prepare("SELECT id,title,message,link,read_at readAt,created_at createdAt FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT 30").all(req.user.id);
   const unread = (db.prepare("SELECT COUNT(*) n FROM notifications WHERE user_id=? AND read_at IS NULL").get(req.user.id) as { n: number }).n;
-  const pendingApprovals = (db.prepare("SELECT COUNT(*) n FROM approvals WHERE assigned_to=? AND status='PENDING'").get(req.user.id) as { n: number }).n;
+  const pendingApprovals = (db.prepare(`SELECT COUNT(*) n FROM approvals a JOIN sales s ON a.entity_type='SALE' AND s.id=a.entity_id JOIN customers c ON c.id=s.customer_id WHERE a.assigned_to=? AND a.status='PENDING' AND ${customerScope(req)}`).get(req.user.id) as { n: number }).n;
   res.json({ unread, pendingApprovals, items });
 });
 app.post("/api/notifications/read", (req, res) => {
@@ -862,6 +862,23 @@ const moduleForPath=(path:string):PermissionKey|undefined=>{
 app.use("/api",(req,res,next)=>{const permission=moduleForPath(req.path);const supportingRead=req.method==="GET"&&((permission==="CUSTOMERS"&&["SALES","RECEIPTS","SHIPMENTS"].some(x=>req.user.permissions.includes(x)))||(permission==="SALES"&&((req.path==="/sales"&&req.user.permissions.includes("EDOCUMENTS")) || (/^\/sales\/\d+\/detail$/.test(req.path)&&req.user.permissions.includes("APPROVALS")))));if(!permission||req.user.permissions.includes(permission)||supportingRead)return next();audit(req.user.id,"MODULE_ACCESS_DENIED","route",req.path,null,{permission,method:req.method},req.ip,req.correlationId);return res.status(403).json({message:"Bu ekran için yöneticiniz tarafından yetki verilmemiş."})});
 
 // Always compute due alerts from the current unpaid ledger plan, in Istanbul time.
+function customerScope(req: Request, alias = "c") {
+  return req.query.scope === "ALL" ? "1=1" : `${alias}.is_test=${req.query.scope === "TEST" ? 1 : 0}`;
+}
+
+app.put("/api/customers/:id/test-status", allow("ADMIN", "SALES", "ACCOUNTING"), (req,res)=>{
+  const parsed=z.object({isTest:z.boolean()}).safeParse(req.body);
+  if(!parsed.success)return res.status(400).json({message:"Test durumu geçersiz."});
+  const id=Number(req.params.id);
+  const previous=db.prepare("SELECT id,is_test isTest,active FROM customers WHERE id=?").get(id);
+  if(!previous)return res.status(404).json({message:"Cari bulunamadı."});
+  transaction(()=>{
+    db.prepare("UPDATE customers SET is_test=? WHERE id=?").run(Number(parsed.data.isTest),id);
+    audit(req.user.id,"CUSTOMER_TEST_STATUS_CHANGED","customer",id,previous,parsed.data,req.ip,req.correlationId);
+  });
+  res.json({message:"Test durumu güncellendi."});
+});
+
 app.get("/api/payment-alerts", (req, res) => {
   if (!["SALES", "RECEIPTS"].some(p => req.user.permissions.includes(p))) return res.status(403).json({message:"Tahsilat uyarılarına erişim yetkiniz yok."});
   const today = istanbulToday();
@@ -869,7 +886,7 @@ app.get("/api/payment-alerts", (req, res) => {
     ps.due_date dueDate,ps.currency,ps.payment_type paymentType,ROUND(ps.amount-ps.paid_amount,2) remaining,
     ROUND((ps.amount-ps.paid_amount)*ps.exchange_rate,2) tryAmount
     FROM payment_schedules ps JOIN sales s ON s.id=ps.sale_id JOIN customers c ON c.id=s.customer_id
-    WHERE s.status IN ('APPROVED','COMPLETED') AND c.active=1 AND c.balance>0.009
+    WHERE s.status IN ('APPROVED','COMPLETED') AND c.active=1 AND ${customerScope(req)} AND c.balance>0.009
       AND ps.sequence_no>0 AND ps.status NOT IN ('PAID','CANCELLED') AND ps.amount-ps.paid_amount>0.009
       AND ps.due_date<=? AND (
         ps.payment_type IN ('CASH','CREDIT_CARD','BANK_TRANSFER','OPEN_ACCOUNT') OR
@@ -886,17 +903,17 @@ app.get("/api/dashboard", (req, res) => {
   const totals = db
     .prepare(
       `SELECT
-    (SELECT COALESCE(SUM(balance),0) FROM customers WHERE active=1) receivables,
-    (SELECT COUNT(*) FROM approvals WHERE status='PENDING') pendingApprovals,
-    (SELECT COUNT(*) FROM sales WHERE status='PENDING_APPROVAL') pendingSales,
-    (SELECT COALESCE(SUM(grand_total),0) FROM sales WHERE status IN ('APPROVED','COMPLETED')) approvedSales`,
+    (SELECT COALESCE(SUM(balance),0) FROM customers c WHERE c.active=1 AND ${customerScope(req)}) receivables,
+    (SELECT COUNT(*) FROM approvals a JOIN sales s ON a.entity_type='SALE' AND s.id=a.entity_id JOIN customers c ON c.id=s.customer_id WHERE a.status='PENDING' AND ${customerScope(req)}) pendingApprovals,
+    (SELECT COUNT(*) FROM sales s JOIN customers c ON c.id=s.customer_id WHERE s.status='PENDING_APPROVAL' AND ${customerScope(req)}) pendingSales,
+    (SELECT COALESCE(SUM(grand_total),0) FROM sales s JOIN customers c ON c.id=s.customer_id WHERE s.status IN ('APPROVED','COMPLETED') AND ${customerScope(req)}) approvedSales`,
     )
     .get();
   const recent = db
     .prepare(
       `SELECT s.id, s.number, s.status, s.grand_total grandTotal, s.created_at createdAt, COALESCE(s.order_date,date(s.created_at)) orderDate,
     c.name customerName, u.name createdBy FROM sales s JOIN customers c ON c.id=s.customer_id JOIN users u ON u.id=s.created_by
-    ORDER BY s.id DESC LIMIT 6`,
+    WHERE ${customerScope(req)} ORDER BY s.id DESC LIMIT 6`,
     )
     .all();
   const notifications = db
@@ -907,15 +924,15 @@ app.get("/api/dashboard", (req, res) => {
   res.json({ totals, recent, notifications });
 });
 
-app.get("/api/customers", (_req, res) => {
+app.get("/api/customers", (req, res) => {
   res.json(
     db
       .prepare(
         `SELECT id, code, name, tax_number taxNumber, phone, email, city,
-    payment_term_days paymentTermDays, risk_limit riskLimit, balance, code_source codeSource,
+    payment_term_days paymentTermDays, risk_limit riskLimit, balance, active, is_test isTest, code_source codeSource,
     external_system externalSystem, external_id externalId, note, district, address,
     EXISTS(SELECT 1 FROM account_transactions at WHERE at.customer_id=customers.id AND at.transaction_type='OPENING_BALANCE') hasOpeningBalance,
-    (SELECT GROUP_CONCAT(tag) FROM customer_tags ct WHERE ct.customer_id=customers.id) tags FROM customers WHERE active=1 ORDER BY name`,
+    (SELECT GROUP_CONCAT(tag) FROM customer_tags ct WHERE ct.customer_id=customers.id) tags FROM customers WHERE ${req.query.includeInactive === "true" ? "1=1" : "active=1"} AND ${customerScope(req,"customers")} ORDER BY name`,
       )
       .all(),
   );
@@ -1068,9 +1085,9 @@ app.get("/api/customers/:id", (req, res) => {
   const customer = db
     .prepare(
       `SELECT id,code,name,tax_number taxNumber,phone,email,city,payment_term_days paymentTermDays,
-    risk_limit riskLimit,balance,code_source codeSource,external_system externalSystem,external_id externalId,created_at createdAt,note,district,address,tax_office taxOffice,
+    risk_limit riskLimit,balance,active,is_test isTest,code_source codeSource,external_system externalSystem,external_id externalId,created_at createdAt,note,district,address,tax_office taxOffice,
     (SELECT GROUP_CONCAT(tag) FROM customer_tags ct WHERE ct.customer_id=customers.id) tags
-    FROM customers WHERE id=? AND active=1`,
+    FROM customers WHERE id=?`,
     )
     .get(id);
   if (!customer)
@@ -1273,7 +1290,7 @@ app.put("/api/customers/:id/note", allow("ADMIN", "SALES", "ACCOUNTING"), (req, 
 app.get("/api/account-activity", allow("ADMIN","SALES","ACCOUNTING","AUDITOR"), (req,res)=>{
   if(req.user.role!=="ADMIN"&&!req.user.permissions?.includes("CUSTOMERS"))return res.status(403).json({message:"Cari hareketlerini görüntüleme yetkiniz bulunmuyor."});
   const isoDate=z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value=>{const date=new Date(value+"T12:00:00Z");return !Number.isNaN(date.getTime())&&date.toISOString().slice(0,10)===value;});
-  const parsed=z.object({customerId:z.coerce.number().int().positive().optional(),from:isoDate.optional(),to:isoDate.optional(),kind:z.enum(["ALL","ACCOUNT","SHIPMENT","INSTRUMENT"]).optional(),method:z.enum(["ALL","CASH","CREDIT_CARD","BANK_TRANSFER","CHECK","PROMISSORY_NOTE","REFUND"]).optional(),search:z.string().max(100).optional(),format:z.enum(["CSV"]).optional(),page:z.coerce.number().int().min(1).max(1000000).default(1)}).safeParse(req.query);
+  const parsed=z.object({scope:z.enum(["REAL","TEST","ALL"]).default("REAL"),customerId:z.coerce.number().int().positive().optional(),from:isoDate.optional(),to:isoDate.optional(),kind:z.enum(["ALL","ACCOUNT","SHIPMENT","INSTRUMENT"]).optional(),method:z.enum(["ALL","CASH","CREDIT_CARD","BANK_TRANSFER","CHECK","PROMISSORY_NOTE","REFUND"]).optional(),search:z.string().max(100).optional(),format:z.enum(["CSV"]).optional(),page:z.coerce.number().int().min(1).max(1000000).default(1)}).safeParse(req.query);
   if(!parsed.success)return res.status(400).json({message:"Hareket filtreleri geçersiz."});
   if(parsed.data.from&&parsed.data.to&&parsed.data.from>parsed.data.to)return res.status(400).json({message:"Başlangıç tarihi bitiş tarihinden sonra olamaz."});
   if(parsed.data.customerId&&!db.prepare("SELECT id FROM customers WHERE id=?").get(parsed.data.customerId))return res.status(404).json({message:"Cari bulunamadı."});
@@ -1281,7 +1298,7 @@ app.get("/api/account-activity", allow("ADMIN","SALES","ACCOUNTING","AUDITOR"), 
   if(parsed.data.format==="CSV"){
     const fields=["date","customerCode","customerName","kind","description","method","debit","credit","runningBalance","saleNumber","shipmentNumber","instrumentNumber","quantity","unit","unitPrice","shipmentValue","currency","shipmentTryValue","status","createdBy","createdByEmail"];
     const cell=(value:unknown):CsvCell=>value==null?null:typeof value==="number"||typeof value==="string"?value:String(value);
-    const csv=makeCsv(["Tarih","Cari kodu","Cari","Hareket türü","Açıklama","Ödeme yöntemi","Borç TL","Alacak TL","Cari bakiyesi TL","Sipariş","Sevkiyat","Evrak","Miktar","Birim","Sipariş birim fiyatı","Sevk değeri","Para birimi","Sevk değeri TL","Durum","İşlemi yapan","Güncel hesap e-postası"],report.rows.map(row=>fields.map(field=>cell(row[field]))));
+    const csv=makeCsv(["Tarih","Cari kodu","Cari","Hareket türü","Açıklama","Ödeme yöntemi","Borç TL","Alacak TL","Cari bakiyesi TL","Sipariş","Sevkiyat","Evrak","Miktar","Birim","Sipariş birim fiyatı","Sevk değeri","Para birimi","Sevk değeri TL","Durum","İşlemi yapan","Güncel hesap e-postası","Veri kapsamı (REAL/TEST/ALL)"],report.rows.map(row=>[...fields.map(field=>cell(row[field])),parsed.data.scope]));
     res.setHeader("Content-Disposition",'attachment; filename="cari-hesap-sevkiyat-hareketleri.csv"');
     return res.type("text/csv; charset=utf-8").send(csv);
   }
@@ -1850,13 +1867,13 @@ const saleSchema = z.object({
   })).min(1).max(24).optional(),
 });
 
-app.get("/api/sales", (_req, res) => {
+app.get("/api/sales", (req, res) => {
   const sales = db
     .prepare(
       `SELECT s.id, s.number, s.status, s.payment_method paymentMethod,
     s.grand_total grandTotal, s.currency, s.exchange_rate exchangeRate, s.instrument_type instrumentType,
     s.instrument_count instrumentCount, s.created_at createdAt, COALESCE(s.order_date,date(s.created_at)) orderDate, s.order_kind orderKind, c.name customerName, c.code customerCode,
-    u.name createdBy FROM sales s JOIN customers c ON c.id=s.customer_id JOIN users u ON u.id=s.created_by ORDER BY s.id DESC`,
+    u.name createdBy FROM sales s JOIN customers c ON c.id=s.customer_id JOIN users u ON u.id=s.created_by WHERE ${customerScope(req)} ORDER BY s.id DESC`,
     )
     .all();
   res.json(sales);
@@ -2148,12 +2165,12 @@ app.post("/api/sales/:id/returns", allow("ADMIN"), (req, res) => {
 // Makine sipariş raporu: hangi cariye/bayiye hangi modelden kaç adet sipariş verildiği.
 // Evraksız alacaklar: borcu olan (pozitif bakiyeli) bayi/perakende cariler ve bu borcun
 // hangi kısmının vadeli havale, henüz teslim alınmamış çek/senet ya da plansız açık cari olduğu.
-app.get("/api/reports/unbacked", (_req, res) => {
+app.get("/api/reports/unbacked", (req, res) => {
   const today = istanbulToday();
   const customers = db.prepare(`SELECT c.id,c.code,c.name,c.city,c.phone,c.balance,
       (SELECT GROUP_CONCAT(tag) FROM customer_tags ct WHERE ct.customer_id=c.id) tags,
       (SELECT MAX(COALESCE(s.order_date,date(s.created_at))) FROM sales s WHERE s.customer_id=c.id AND s.status IN ('APPROVED','COMPLETED')) lastOrderDate
-    FROM customers c WHERE c.active=1 AND c.balance>0.009
+    FROM customers c WHERE c.active=1 AND ${customerScope(req)} AND c.balance>0.009
       AND EXISTS (SELECT 1 FROM customer_tags ct WHERE ct.customer_id=c.id AND ct.tag IN ('CUSTOMER','DEALER'))
     ORDER BY c.balance DESC`).all() as { id: number; code: string; name: string; city: string | null; phone: string | null; balance: number; tags: string; lastOrderDate: string | null }[];
   // Açık vadeler: tahsil edilmemiş havale vadeleri ve teslim alınmamış (planlı) çek/senetler.
@@ -2230,7 +2247,7 @@ app.get("/api/reports/machine-orders", allow("ADMIN","SALES","ACCOUNTING","AUDIT
       ROUND(SUM((si.line_total-(SELECT COALESCE(SUM(ri.line_total),0) FROM sale_return_items ri WHERE ri.sale_item_id=si.id))*s.exchange_rate),2) tryTotal,
       COUNT(DISTINCT s.id) orderCount
     FROM sale_items si JOIN sales s ON s.id=si.sale_id JOIN products p ON p.id=si.product_id JOIN customers c ON c.id=s.customer_id
-    WHERE p.part_category='MACHINE' AND s.status IN (${statuses.map(() => "?").join(",")}) AND COALESCE(s.order_date,date(s.created_at)) BETWEEN ? AND ?
+    WHERE ${customerScope(req)} AND p.part_category='MACHINE' AND s.status IN (${statuses.map(() => "?").join(",")}) AND COALESCE(s.order_date,date(s.created_at)) BETWEEN ? AND ?
     GROUP BY c.id,p.id ORDER BY c.name,p.product_group,p.name`).all(...statuses, from, to);
   res.json({ from, to, includePending: statuses.length === 3, rows });
 });
@@ -2526,7 +2543,7 @@ app.get("/api/approvals", allow("ADMIN", "AUDITOR"), (req, res) => {
     c.name customerName, c.balance, c.risk_limit riskLimit, u.name requestedBy
     FROM approvals a LEFT JOIN sale_revision_requests rr ON rr.id=a.revision_request_id JOIN sales s ON a.entity_type='SALE' AND s.id=a.entity_id
     JOIN customers c ON c.id=s.customer_id JOIN users u ON u.id=a.requested_by
-    WHERE a.assigned_to=? ORDER BY CASE a.status WHEN 'PENDING' THEN 0 ELSE 1 END, a.id DESC`,
+    WHERE ${customerScope(req)} AND a.assigned_to=? ORDER BY CASE a.status WHEN 'PENDING' THEN 0 ELSE 1 END, a.id DESC`,
     )
     .all(req.user.id);
   res.json(approvals.map(({revisionPreviewJson,...row})=>({...row,revision:revisionPreviewJson?JSON.parse(String(revisionPreviewJson)):null})));
@@ -2757,7 +2774,7 @@ app.post("/api/approvals/:id/decision", allow("ADMIN"), (req, res) => {
 app.get(
   "/api/shipments",
   allow("ADMIN", "SALES", "SHIPPING", "ACCOUNTING", "AUDITOR"),
-  (_req, res) => {
+  (req, res) => {
     res.json(
       db
         .prepare(
@@ -2765,7 +2782,7 @@ app.get(
     sh.vehicle_plate vehiclePlate,sh.driver_name driverName,sh.dispatch_number dispatchNumber,sh.recipient_name recipientName,
     s.id saleId,s.number saleNumber,c.name customerName,
     (SELECT COALESCE(SUM(quantity),0) FROM shipment_items WHERE shipment_id=sh.id) totalQuantity
-    FROM shipments sh JOIN sales s ON s.id=sh.sale_id JOIN customers c ON c.id=sh.customer_id ORDER BY sh.planned_date,sh.id DESC`,
+    FROM shipments sh JOIN sales s ON s.id=sh.sale_id JOIN customers c ON c.id=sh.customer_id WHERE ${customerScope(req)} ORDER BY sh.planned_date,sh.id DESC`,
         )
         .all(),
     );
@@ -2781,14 +2798,14 @@ app.get("/api/shipments/:id",allow("ADMIN","SALES","SHIPPING","ACCOUNTING","AUDI
 app.get(
   "/api/shipment-plans",
   allow("ADMIN", "SALES", "SHIPPING"),
-  (_req, res) => {
+  (req, res) => {
     const sales = db
       .prepare(
         `SELECT s.id,s.number,c.id customerId,c.name customerName,c.city,
     COUNT(si.id) lineCount,SUM(si.quantity) soldQuantity,
     SUM(si.quantity-COALESCE((SELECT SUM(shi.quantity) FROM shipment_items shi JOIN shipments sh ON sh.id=shi.shipment_id WHERE shi.sale_item_id=si.id AND sh.status<>'CANCELLED'),0)) remainingQuantity
     FROM sales s JOIN customers c ON c.id=s.customer_id JOIN sale_items si ON si.sale_id=s.id
-    WHERE s.status IN ('APPROVED','COMPLETED') GROUP BY s.id HAVING remainingQuantity>0 ORDER BY s.id DESC`,
+    WHERE c.active=1 AND ${customerScope(req)} AND s.status IN ('APPROVED','COMPLETED') GROUP BY s.id HAVING remainingQuantity>0 ORDER BY s.id DESC`,
       )
       .all().map(row=>({...row,remainingQuantity:remainingQuantity(Number(row.soldQuantity),Number(row.soldQuantity)-Number(row.remainingQuantity))})).filter(row=>row.remainingQuantity>0);
     res.json(sales);
@@ -2985,7 +3002,7 @@ app.post(
 app.get(
   "/api/instruments",
   allow("ADMIN", "ACCOUNTING", "AUDITOR"),
-  (_req, res) => {
+  (req, res) => {
     res.json(
       db
         .prepare(
@@ -3006,7 +3023,7 @@ app.get(
     LEFT JOIN receipts r ON r.id=(SELECT MAX(r2.id) FROM receipts r2 WHERE r2.payment_schedule_id=n.payment_schedule_id AND r2.status='COMPLETED')
     LEFT JOIN instrument_movements dm ON dm.id=(SELECT MAX(im.id) FROM instrument_movements im WHERE im.instrument_id=n.id AND im.discount_rate IS NOT NULL)
     LEFT JOIN instrument_movements em ON em.id=(SELECT MAX(im2.id) FROM instrument_movements im2 WHERE im2.instrument_id=n.id AND im2.movement_kind='ENDORSEMENT')
-    ORDER BY n.due_date,n.id`,
+    WHERE ${customerScope(req)} ORDER BY n.due_date,n.id`,
         )
         .all(),
     );
@@ -3418,13 +3435,13 @@ app.post(
 app.get(
   "/api/e-documents",
   allow("ADMIN", "ACCOUNTING", "SHIPPING", "AUDITOR"),
-  (_req, res) => {
+  (req, res) => {
     res.json(
       db
         .prepare(
           `SELECT e.id,e.document_type documentType,e.source_type sourceType,e.source_id sourceId,e.provider,
     e.external_id externalId,e.uuid,e.document_number documentNumber,e.status,e.error_message errorMessage,e.created_at createdAt,
-    COALESCE(s.number,sh.number) sourceNumber FROM e_documents e LEFT JOIN sales s ON e.source_type='SALE' AND s.id=e.source_id LEFT JOIN shipments sh ON e.source_type='SHIPMENT' AND sh.id=e.source_id ORDER BY e.id DESC`,
+    COALESCE(s.number,sh.number) sourceNumber FROM e_documents e LEFT JOIN sales s ON e.source_type='SALE' AND s.id=e.source_id LEFT JOIN shipments sh ON e.source_type='SHIPMENT' AND sh.id=e.source_id JOIN customers c ON c.id=COALESCE(s.customer_id,sh.customer_id) WHERE ${customerScope(req)} ORDER BY e.id DESC`,
         )
         .all(),
     );
