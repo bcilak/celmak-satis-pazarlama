@@ -593,7 +593,8 @@ function PanelTitle({ title, link }: { title: string; link?: string }) {
 
 function Customers({ user }: { user: User }) {
   const [customerParams, setCustomerParams] = useSearchParams();
-  const {items,loading,error,reload}=useRemoteList<Customer>(`/customers?includeInactive=${customerParams.get("pasif")==="true"}`);
+  const inactiveOnly=customerParams.get("pasif")==="true";
+  const {items,loading,error,reload}=useRemoteList<Customer>(`/customers?status=${inactiveOnly?"INACTIVE":"ACTIVE"}`);
   const query=customerParams.get("ara")||"";
   const customerType=customerParams.get("tur")||"ALL";
   const sort=customerParams.get("sirala")||"NAME";
@@ -613,7 +614,7 @@ function Customers({ user }: { user: User }) {
     <>
       <PageHead
         eyebrow="CARİ YÖNETİMİ"
-        title="Cariler"
+        title={inactiveOnly?"Pasif cariler":"Aktif cariler"}
         description="Müşteri, bayi ve tedarikçi carileri; bakiye, risk ve iletişim bilgileri."
         action={
           <div className="head-actions">
@@ -637,6 +638,11 @@ function Customers({ user }: { user: User }) {
       <ScreenGuide title="Müşteri ve tedarikçi hesaplarını buradan bulun." steps={["Arama alanına firma adı veya cari kodu yazın.","Kartta bakiye ve risk durumunu kontrol edin.","Sipariş, ödeme ve sevkiyat geçmişi için Cari detayını açın."]}/>
       <ListLoadStatus loading={loading} error={error} onRetry={reload}/>
       <section className="panel">
+        <div className="head-actions" role="group" aria-label="Cari durumu">
+          <button type="button" className={inactiveOnly?"mini-btn":"primary-btn"} aria-pressed={!inactiveOnly} onClick={()=>{const next=new URLSearchParams(customerParams);next.delete("pasif");next.delete("filtre");next.delete("sayfa");setCustomerParams(next);}}>Aktif cariler</button>
+          <button type="button" className={inactiveOnly?"primary-btn":"mini-btn"} aria-pressed={inactiveOnly} onClick={()=>{const next=new URLSearchParams(customerParams);next.set("pasif","true");next.delete("filtre");next.delete("sayfa");setCustomerParams(next);}}>Pasif cariler</button>
+        </div>
+        <p className="info-note">{inactiveOnly?"Yalnızca pasif cariler listeleniyor. Cari detayından geçmiş işlemleri inceleyebilir, test durumunu değiştirebilirsiniz.":"Yalnızca aktif cariler listeleniyor. Silinmiş kayıtlar için Pasif cariler bölümünü açın."}</p>
         <div className="toolbar">
           <label className="search-input">
             <Search />
@@ -655,7 +661,7 @@ function Customers({ user }: { user: User }) {
           {unbacked.length > 0 && user.permissions?.includes("SALES") && <NavLink className="text-btn unbacked-report-link" to="/raporlar/evraksiz">Evraksız alacak raporu <ChevronRight /></NavLink>}
           <select aria-label="Cari türü filtresi" value={customerType} onChange={e=>updateCustomerFilters("tur",e.target.value)}><option value="ALL">Tüm cari türleri</option><option value="CUSTOMER">Müşteriler</option><option value="DEALER">Bayiler</option><option value="SUPPLIER">Tedarikçiler</option></select>
           <select aria-label="Cari sıralaması" value={sort} onChange={e=>updateCustomerFilters("sirala",e.target.value)}><option value="NAME">Ada göre</option><option value="DEBT">Borcu en yüksek önce</option><option value="ADVANCE">Avansı en yüksek önce</option></select>
-          <label><input type="checkbox" checked={customerParams.get("pasif")==="true"} onChange={e=>updateCustomerFilters("pasif",e.target.checked?"true":"")}/> Pasif carileri de göster</label>
+
           <span>{shown.length} / {items.length} cari</span>
           <button type="button" className="mini-btn" disabled={!shown.length} onClick={()=>downloadCsv('celmak-cariler.csv',['Cari kodu','Cari adı','Türler','İl','İlçe','Telefon','E-posta','Bakiye (TL)'],shown.map(x=>[x.code,x.name,x.tags,x.city,x.district,x.phone,x.email,x.balance]))}>Excel için CSV indir</button>
           {(query||unbackedOnly||customerType!=="ALL"||sort!=="NAME")&&<button type="button" className="mini-btn" onClick={()=>setCustomerParams({})}>Filtreleri temizle</button>}

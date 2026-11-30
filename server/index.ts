@@ -932,7 +932,7 @@ app.get("/api/customers", (req, res) => {
     payment_term_days paymentTermDays, risk_limit riskLimit, balance, active, is_test isTest, code_source codeSource,
     external_system externalSystem, external_id externalId, note, district, address,
     EXISTS(SELECT 1 FROM account_transactions at WHERE at.customer_id=customers.id AND at.transaction_type='OPENING_BALANCE') hasOpeningBalance,
-    (SELECT GROUP_CONCAT(tag) FROM customer_tags ct WHERE ct.customer_id=customers.id) tags FROM customers WHERE ${req.query.includeInactive === "true" ? "1=1" : "active=1"} AND ${customerScope(req,"customers")} ORDER BY name`,
+    (SELECT GROUP_CONCAT(tag) FROM customer_tags ct WHERE ct.customer_id=customers.id) tags FROM customers WHERE ${req.query.status === "INACTIVE" ? "active=0" : req.query.status === "ACTIVE" ? "active=1" : req.query.includeInactive === "true" ? "1=1" : "active=1"} AND ${customerScope(req,"customers")} ORDER BY name`,
       )
       .all(),
   );

@@ -65,8 +65,14 @@ try {
  assert.equal((await request(`/customers/${archived.id}`)).customer.active,0);
  assert.ok(!(await request('/customers')).some(c=>c.id===archived.id));
  assert.ok((await request('/customers?includeInactive=true')).some(c=>c.id===archived.id));
+ const inactive=await request('/customers?status=INACTIVE');
+ assert.ok(inactive.some(c=>c.id===archived.id));assert.ok(inactive.every(c=>c.active===0));
+ const active=await request('/customers?status=ACTIVE');assert.ok(active.every(c=>c.active===1));assert.ok(!active.some(c=>c.id===archived.id));
+ assert.deepEqual(await request('/customers?status=ACTIVE&includeInactive=true'),active);
  await request(`/customers/${archived.id}/test-status`,'PUT',{isTest:true});
  assert.ok((await request('/customers?includeInactive=true&scope=TEST')).some(c=>c.id===archived.id));
+ assert.ok((await request('/customers?status=INACTIVE&scope=TEST')).some(c=>c.id===archived.id));
+ assert.ok(!(await request('/customers?status=INACTIVE')).some(c=>c.id===archived.id));
  assert.ok(!(await request('/customers?includeInactive=true')).some(c=>c.id===archived.id));
  await request(`/customers/${id}/test-status`,'PUT',{isTest:false});
  assert.deepEqual(await request('/sales'),before.get('/sales'));
