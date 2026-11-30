@@ -108,8 +108,8 @@ export function CustomerPicker({
               onMouseDown={(e) => { e.preventDefault(); choose(c); }}
               onMouseEnter={() => setActive(index)}
             >
-              <span><b>{c.name}</b><small>{[c.code, [c.district, c.city].filter(Boolean).join(" / "), tags(c)].filter(Boolean).join(" · ")}</small></span>
-              <em className={c.balance > 0.01 ? "debt" : c.balance < -0.01 ? "credit" : ""}>{c.balance > 0.01 ? `Borç ${money(c.balance)}` : c.balance < -0.01 ? `Avans ${money(-c.balance)}` : "Bakiye yok"}</em>
+              <span><b>{c.name}{c.isTest?" · Test carisi":""}{c.active===0?" · Pasif":""}</b><small>{[c.code, [c.district, c.city].filter(Boolean).join(" / "), tags(c)].filter(Boolean).join(" · ")}</small></span>
+              <em className={c.balance > 0.009 ? "debt" : c.balance < -0.009 ? "credit" : ""}>{c.balance > 0.009 ? `Borç ${money(c.balance)}` : c.balance < -0.009 ? `Avans ${money(-c.balance)}` : "Bakiye yok"}</em>
             </li>
           ))}
           {!matches.length && <li className="empty">“{query}” ile eşleşen cari yok.</li>}

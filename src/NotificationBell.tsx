@@ -28,10 +28,14 @@ export function NotificationBell({ onPending }: { onPending: (count: number) => 
   const navigate = useNavigate();
   const { pathname } = useLocation();
 
+  const pending=useRef<AbortController|null>(null);
+  useEffect(()=>()=>pending.current?.abort(),[]);
   const load = useCallback(() => {
-    api<Feed>("/notifications")
-      .then((data) => { setFeed(data); setError(false); onPending(data.pendingApprovals); })
-      .catch(() => setError(true));
+    pending.current?.abort();
+    const controller=new AbortController();pending.current=controller;
+    api<Feed>("/notifications",{signal:controller.signal})
+      .then((data) => { if(!controller.signal.aborted){setFeed(data); setError(false); onPending(data.pendingApprovals);} })
+      .catch(() => {if(!controller.signal.aborted)setError(true);});
   }, [onPending]);
 
   useEffect(() => {

@@ -6,6 +6,7 @@ import App from './App'
 import './styles.css'
 import './finance.css'
 import './corporate.css'
+import './workspace.css'
 
 const router=createBrowserRouter([{path:'*',element:<App/>}])
 

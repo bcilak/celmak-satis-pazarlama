@@ -14,6 +14,8 @@ assert.ok(html.includes('src="data:image/jpeg;base64,'));assert.ok(!html.include
 assert.equal((html.match(/BURAK TOKA/g)||[]).length,2,'Driver is in the shipment details AND signature');
 assert.ok(html.includes('<b>TESLİM EDEN</b><strong>ÇELMAK</strong>'));assert.ok(html.includes('<b>TESLİM ALAN</b><strong>MUHARREM BALKAN</strong>'));
 assert.ok(html.includes('Henüz düzenlenmedi'));assert.ok(html.includes('2 ADET'));assert.ok(html.includes('25 Kasım 2026'));
+const testForm=renderToStaticMarkup(createElement(ShipmentForm,{data:{...fixture,shipment:{...fixture.shipment,customerIsTest:1}}}));
+assert.ok(testForm.includes('TEST CARİSİ'));assert.ok(!html.includes('TEST CARİSİ'));
 const missing=renderToStaticMarkup(createElement(ShipmentForm,{data:{...fixture,shipment:{...fixture.shipment,status:'CANCELLED',driverName:'',recipientName:''}}}));
 assert.ok(missing.includes('İPTAL EDİLMİŞ SEVKİYAT'));assert.ok(missing.includes('Ad soyad:'));assert.ok(!missing.includes('undefined'));
 const long=renderToStaticMarkup(createElement(ShipmentForm,{data:{...fixture,items:Array.from({length:35},(_,i)=>({...fixture.items[0],code:'CODE-'+i,name:'UZUN ÜRÜN '+i+' ŞĞİÇÖÜ '.repeat(20)}))}}));

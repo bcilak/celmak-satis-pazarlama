@@ -5,7 +5,7 @@ import { shipmentQuantityTotals } from "./shipmentQuantities";
 const longDate = (value?:string|null) => value ? new Intl.DateTimeFormat("tr-TR", {dateStyle:"long"}).format(new Date(value.length>10 ? value : value+"T12:00:00")) : "Belirtilmedi";
 const qty = (value:number) => new Intl.NumberFormat("tr-TR", {maximumFractionDigits:4}).format(value);
 export type ShipmentDoc = {
-  shipment: { id?: number; number: string; status: string; plannedDate: string; actualDate?: string; deliveryAddress: string; vehiclePlate?: string; driverName?: string; dispatchNumber?: string; recipientName?: string; note?: string; saleNumber: string; customerName: string };
+  shipment: { id?: number; number: string; status: string; plannedDate: string; actualDate?: string; deliveryAddress: string; vehiclePlate?: string; driverName?: string; dispatchNumber?: string; recipientName?: string; note?: string; saleNumber: string; customerName: string; customerIsTest?: number };
   items: { code: string; name: string; unit: string; quantity: number }[];
 };
 
@@ -36,6 +36,7 @@ export function ShipmentForm({data}:{data:ShipmentDoc}) {
   const totals=shipmentQuantityTotals(data.items);
   return <>
       <DocHeader title="SEVK FORMU" number={sh.number} date={longDate(sh.actualDate || sh.plannedDate)} extra={<p><span>Sipariş</span><b>{sh.saleNumber}</b></p>} />
+      {!!sh.customerIsTest&&<p className="shipment-status-notice"><b>TEST CARİSİ — GERÇEK İŞLEM DEĞİLDİR</b></p>}
       {sh.status !== "DELIVERED" && <p className="shipment-status-notice"><b>{sh.status === "CANCELLED" ? "İPTAL EDİLMİŞ SEVKİYAT" : "SEVKİYAT HENÜZ TESLİM EDİLMEDİ"}</b> · {statusLabels[sh.status] || sh.status}</p>}
       <section className="doc-parties">
         <div>

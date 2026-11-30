@@ -1,3 +1,5 @@
+import { shipmentQuantityGroups } from "./shipmentQuantities.ts";
+import { registerWorkspace } from "./workspace.ts";
 import { customerAccountTransactions } from "./customerAccount.ts";
 import { canReadCustomerHistory } from "../src/customerFinance.ts";
 import { normalizeSearch } from "../src/search.ts";
@@ -851,6 +853,7 @@ app.put("/api/admin/users/:id/permissions",allow("ADMIN"),(req,res)=>{
 const moduleForPath=(path:string):PermissionKey|undefined=>{
   if(path==="/dashboard")return "DASHBOARD";
   if(path.includes("/reconciliations")||path.endsWith("/ledger")||path.endsWith("/advance-balance")||path.startsWith("/receipts")||path.startsWith("/exchange-rates"))return "RECEIPTS";
+  if(path.endsWith("/shipment-plan"))return "SHIPMENTS";
   if(path.startsWith("/customers"))return "CUSTOMERS";
   if(path.startsWith("/products")||path.startsWith("/sales")||path.startsWith("/reports"))return "SALES";
   if(path.startsWith("/instruments"))return "INSTRUMENTS";
@@ -866,12 +869,20 @@ function customerScope(req: Request, alias = "c") {
   return req.query.scope === "ALL" ? "1=1" : `${alias}.is_test=${req.query.scope === "TEST" ? 1 : 0}`;
 }
 
+registerWorkspace(app,db,customerScope);
+
 app.put("/api/customers/:id/test-status", allow("ADMIN", "SALES", "ACCOUNTING"), (req,res)=>{
   const parsed=z.object({isTest:z.boolean()}).safeParse(req.body);
   if(!parsed.success)return res.status(400).json({message:"Test durumu geçersiz."});
   const id=Number(req.params.id);
   const previous=db.prepare("SELECT id,is_test isTest,active FROM customers WHERE id=?").get(id);
   if(!previous)return res.status(404).json({message:"Cari bulunamadı."});
+  const linked=db.prepare(`SELECT c.name FROM instrument_movements im
+    JOIN negotiable_instruments n ON n.id=im.instrument_id
+    JOIN customers c ON c.id=CASE WHEN n.customer_id=? THEN im.counterparty_customer_id ELSE n.customer_id END
+    WHERE im.movement_kind='ENDORSEMENT' AND n.status='ENDORSED' AND im.id=(SELECT MAX(latest.id) FROM instrument_movements latest WHERE latest.instrument_id=n.id AND latest.movement_kind='ENDORSEMENT')
+      AND (n.customer_id=? OR im.counterparty_customer_id=?) AND c.is_test<>? LIMIT 1`).get(id,id,id,Number(parsed.data.isTest)) as {name:string}|undefined;
+  if(linked)return res.status(409).json({message:`Bu carinin ${linked.name} ile devam eden bir çek cirosu var. Gerçek ve test hesaplarını karıştırmamak için önce ciro sonucunu kontrol edin; test durumları aynı olmalıdır.`});
   transaction(()=>{
     db.prepare("UPDATE customers SET is_test=? WHERE id=?").run(Number(parsed.data.isTest),id);
     audit(req.user.id,"CUSTOMER_TEST_STATUS_CHANGED","customer",id,previous,parsed.data,req.ip,req.correlationId);
@@ -903,15 +914,15 @@ app.get("/api/dashboard", (req, res) => {
   const totals = db
     .prepare(
       `SELECT
-    (SELECT COALESCE(SUM(balance),0) FROM customers c WHERE c.active=1 AND ${customerScope(req)}) receivables,
-    (SELECT COUNT(*) FROM approvals a JOIN sales s ON a.entity_type='SALE' AND s.id=a.entity_id JOIN customers c ON c.id=s.customer_id WHERE a.status='PENDING' AND ${customerScope(req)}) pendingApprovals,
+    (SELECT ROUND(COALESCE(SUM(balance),0),2) FROM customers c WHERE c.active=1 AND c.balance>0.009 AND (EXISTS(SELECT 1 FROM customer_tags ct WHERE ct.customer_id=c.id AND ct.tag IN ('CUSTOMER','DEALER')) OR NOT EXISTS(SELECT 1 FROM customer_tags ct WHERE ct.customer_id=c.id)) AND ${customerScope(req)}) receivables,
+    (SELECT COUNT(*) FROM approvals a JOIN sales s ON a.entity_type='SALE' AND s.id=a.entity_id JOIN customers c ON c.id=s.customer_id WHERE a.status='PENDING' AND a.assigned_to=? AND ${customerScope(req)}) pendingApprovals,
     (SELECT COUNT(*) FROM sales s JOIN customers c ON c.id=s.customer_id WHERE s.status='PENDING_APPROVAL' AND ${customerScope(req)}) pendingSales,
-    (SELECT COALESCE(SUM(grand_total),0) FROM sales s JOIN customers c ON c.id=s.customer_id WHERE s.status IN ('APPROVED','COMPLETED') AND ${customerScope(req)}) approvedSales`,
+    (SELECT ROUND(COALESCE(SUM(ROUND(grand_total*exchange_rate,2)),0),2) FROM sales s JOIN customers c ON c.id=s.customer_id WHERE s.status IN ('APPROVED','COMPLETED') AND ${customerScope(req)}) approvedSales`,
     )
-    .get();
+    .get(req.user.id);
   const recent = db
     .prepare(
-      `SELECT s.id, s.number, s.status, s.grand_total grandTotal, s.created_at createdAt, COALESCE(s.order_date,date(s.created_at)) orderDate,
+      `SELECT s.id, s.number, s.status, s.grand_total grandTotal, s.currency, s.exchange_rate exchangeRate, s.order_kind orderKind, s.created_at createdAt, COALESCE(s.order_date,date(s.created_at)) orderDate,
     c.name customerName, u.name createdBy FROM sales s JOIN customers c ON c.id=s.customer_id JOIN users u ON u.id=s.created_by
     WHERE ${customerScope(req)} ORDER BY s.id DESC LIMIT 6`,
     )
@@ -1128,7 +1139,8 @@ app.get("/api/customers/:id", (req, res) => {
     (SELECT COUNT(*) FROM shipments WHERE customer_id=? AND status NOT IN ('DELIVERED','CANCELLED')) openShipments`,
     )
     .get(id, id, id, id);
-  res.json({ customer, stats, sales, schedules, instruments, shipments });
+  const groups=shipmentQuantityGroups(db,"sh.customer_id=?",[id]);
+  res.json({ customer, stats, sales, schedules, instruments, shipments:shipments.map(row=>({...row,quantities:groups.get(Number(row.id))||[]})) });
 });
 
 // Açılış bakiyesi (devir) aktarımı: eski sistemden gelen borç / avans bakiyelerini cariye işler.
@@ -1408,7 +1420,7 @@ app.post("/api/receipts", allow("ADMIN", "ACCOUNTING"), (req, res) => {
         req.user.id,
       );
     const id = Number(inserted.lastInsertRowid);
-    const number = `THS-${new Date().getFullYear()}-${String(id).padStart(6, "0")}`;
+    const number = `THS-${istanbulToday().slice(0,4)}-${String(id).padStart(6, "0")}`;
     db.prepare("UPDATE receipts SET number=? WHERE id=?").run(number, id);
     postLedger({
       customerId: input.customerId,
@@ -1788,11 +1800,11 @@ const partSchema = z.object({
   code:z.string().trim().min(1).max(80),name:z.string().trim().min(1).max(200),
   partCategory:z.enum(["STANDARD","READY","SEMI_FINISHED","OTHER"]),
   unit:z.string().trim().min(1).max(20),unitPrice:z.number().nonnegative(),
-  vatRate:z.number().min(0).max(100),stockQuantity:z.number().nonnegative(),
+  vatRate:z.number().refine(rate=>[0,10,20].includes(rate)),stockQuantity:z.number().nonnegative(),
 });
 app.post("/api/products/parts",allow("ADMIN","SALES"),(req,res)=>{
   const parsed=partSchema.safeParse(req.body);
-  if(!parsed.success)return res.status(400).json({message:"Parça bilgileri geçersiz."});
+  if(!parsed.success)return res.status(400).json({message:"Parça bilgilerini kontrol edin. KDV oranı %0, %10 veya %20 olmalıdır."});
   const p=parsed.data;
   if(db.prepare("SELECT id FROM products WHERE code=?").get(p.code))return res.status(409).json({message:"Bu parça kodu zaten kayıtlı."});
   const id=transaction(()=>{
@@ -1887,7 +1899,7 @@ export function selectableApprovalAssignees<T extends { name: string }>(users: T
 app.get("/api/approval-assignees", allow("SALES","ADMIN"), (req,res)=>res.json(selectableApprovalAssignees(db.prepare("SELECT id,name,email FROM users WHERE role='ADMIN' AND active=1 AND id<>? ORDER BY name").all(req.user.id) as {id:number;name:string;email:string}[])));
 
 app.get("/api/sales/:id/detail", (req,res)=>{
-  const id=Number(req.params.id);const sale=db.prepare(`SELECT s.id,s.number,s.status,s.note,s.form_name formName,s.order_kind orderKind,s.advance_amount advanceAmount,s.approval_assignee_id approvalAssigneeId,s.instrument_type instrumentType,s.payment_method paymentMethod,s.card_installments cardInstallments,s.overpayment_amount overpaymentAmount,s.overpayment_policy overpaymentPolicy,s.shortfall_amount shortfallAmount,s.shortfall_policy shortfallPolicy,s.subtotal,s.vat_total vatTotal,s.grand_total grandTotal,s.down_payment downPayment,s.currency,s.exchange_rate exchangeRate,s.created_at createdAt,COALESCE(s.order_date,date(s.created_at)) orderDate,s.approved_at approvedAt,c.id customerId,c.code customerCode,c.name customerName,c.tax_number customerTaxNumber,c.tax_office customerTaxOffice,c.phone customerPhone,c.email customerEmail,c.city customerCity,c.district customerDistrict,c.address customerAddress,u.name createdBy,a.name approvalAssignee FROM sales s JOIN customers c ON c.id=s.customer_id JOIN users u ON u.id=s.created_by LEFT JOIN users a ON a.id=s.approval_assignee_id WHERE s.id=?`).get(id);
+  const id=Number(req.params.id);const sale=db.prepare(`SELECT s.id,s.number,s.status,s.note,s.form_name formName,s.order_kind orderKind,s.advance_amount advanceAmount,s.approval_assignee_id approvalAssigneeId,s.instrument_type instrumentType,s.payment_method paymentMethod,s.card_installments cardInstallments,s.overpayment_amount overpaymentAmount,s.overpayment_policy overpaymentPolicy,s.shortfall_amount shortfallAmount,s.shortfall_policy shortfallPolicy,s.subtotal,s.vat_total vatTotal,s.grand_total grandTotal,s.down_payment downPayment,s.currency,s.exchange_rate exchangeRate,s.created_at createdAt,COALESCE(s.order_date,date(s.created_at)) orderDate,s.approved_at approvedAt,c.id customerId,c.code customerCode,c.name customerName,c.is_test customerIsTest,c.tax_number customerTaxNumber,c.tax_office customerTaxOffice,c.phone customerPhone,c.email customerEmail,c.city customerCity,c.district customerDistrict,c.address customerAddress,u.name createdBy,a.name approvalAssignee FROM sales s JOIN customers c ON c.id=s.customer_id JOIN users u ON u.id=s.created_by LEFT JOIN users a ON a.id=s.approval_assignee_id WHERE s.id=?`).get(id);
   if(!sale)return res.status(404).json({message:"Satış bulunamadı."});
   const items=db.prepare(`SELECT si.id,si.product_id productId,p.code,p.name,p.unit,p.manufacturer_model model,p.product_group productGroup,p.part_category partCategory,p.is_custom isCustom,si.quantity,si.unit_price unitPrice,si.vat_rate vatRate,si.line_total lineTotal,
     (SELECT COALESCE(SUM(shi.quantity),0) FROM shipment_items shi JOIN shipments sh ON sh.id=shi.shipment_id WHERE shi.sale_item_id=si.id AND sh.status<>'CANCELLED') shippedQuantity,
@@ -1996,7 +2008,7 @@ function applySaleRevision(saleId: number, input: z.infer<typeof saleAmendmentSc
           return { product: line.name, oldQuantity: line.quantity, newQuantity: after?.quantity ?? 0, oldTotal: line.lineTotal, newTotal: after?.lineTotal ?? 0, oldVatRate: line.vatRate, newVatRate: after?.vatRate ?? 0 };
         }),
         ...priced.filter((x) => !x.saleItemId).map((x) => ({ product: x.productName, oldQuantity: 0, newQuantity: x.quantity, oldTotal: 0, newTotal: x.lineTotal, oldVatRate: 0, newVatRate: x.vatRate })),
-      ].filter((c) => c.oldQuantity !== c.newQuantity || Math.abs(c.oldTotal - c.newTotal) >= 0.01 || c.oldVatRate !== c.newVatRate);
+      ].filter((c) => c.oldQuantity !== c.newQuantity || Math.abs(c.oldTotal - c.newTotal) > 0.009 || c.oldVatRate !== c.newVatRate);
       const replan = input.paymentPlan !== undefined;
       if (!changes.length && !replan) throw new Error("Siparişte değişiklik yapılmadı.");
       if (!replan && difference > 0.009 && input.settlement !== "OPEN_ACCOUNT" && !input.settlementDueDate) throw new Error("Fark için vade tarihi seçin.");
@@ -2099,7 +2111,7 @@ app.post("/api/sales/:id/amendments", allow("ADMIN"), (req, res) => {
       const manager = (sale.approval_assignee_id ? db.prepare("SELECT id FROM users WHERE id=? AND id<>? AND active=1 AND role='ADMIN'").get(sale.approval_assignee_id,req.user.id) : undefined) || db.prepare("SELECT id FROM users WHERE id<>? AND active=1 AND role='ADMIN' ORDER BY id LIMIT 1").get(req.user.id) as {id:number}|undefined;
       if (!manager) throw new Error("Revizyonu onaylayacak farklı bir aktif yönetici bulunamadı.");
       let assignedTo = Number(manager.id);
-      const delegate = db.prepare("SELECT u.id FROM delegations d JOIN users u ON u.id=d.to_user_id WHERE d.from_user_id=? AND d.active=1 AND d.scope='APPROVAL' AND date('now') BETWEEN d.start_date AND d.end_date AND u.active=1 AND u.role='ADMIN' AND u.id<>? ORDER BY d.id DESC LIMIT 1").get(assignedTo,req.user.id) as {id:number}|undefined;
+      const delegate = db.prepare("SELECT u.id FROM delegations d JOIN users u ON u.id=d.to_user_id WHERE d.from_user_id=? AND d.active=1 AND d.scope='APPROVAL' AND date('now','+3 hours') BETWEEN d.start_date AND d.end_date AND u.active=1 AND u.role='ADMIN' AND u.id<>? ORDER BY d.id DESC LIMIT 1").get(assignedTo,req.user.id) as {id:number}|undefined;
       if (delegate) assignedTo=delegate.id;
       if (!permissionsFor({id:assignedTo,role:"ADMIN"}).includes("APPROVALS")) throw new Error("Onay yetkilisi bulunamadı.");
       const inserted=db.prepare("INSERT INTO sale_revision_requests (sale_id,requested_by,payload_json,preview_json,base_snapshot) VALUES (?,?,?,?,?)").run(saleId,req.user.id,JSON.stringify(parsed.data),JSON.stringify(preview),revisionSnapshot(saleId));
@@ -2384,7 +2396,7 @@ const saveSale = (req: Request, res: Response) => {
         );
       const saleId = Number(result.lastInsertRowid);
       if(input.formName!==undefined)db.prepare("UPDATE sales SET form_name=? WHERE id=?").run(input.formName,saleId);
-      const number = previous?.number ?? `SAT-${new Date().getFullYear()}-${String(saleId).padStart(6, "0")}`;
+      const number = previous?.number ?? `SAT-${istanbulToday().slice(0,4)}-${String(saleId).padStart(6, "0")}`;
       db.prepare("UPDATE sales SET order_kind=?,advance_amount=?,card_installments=?,order_date=?,exchange_rate_date=? WHERE id=?").run(input.orderKind,input.advanceAmount,input.paymentMethod==="CREDIT_CARD"?(input.cardInstallments??1):null,orderDate,orderDate,saleId);
       db.prepare("UPDATE sales SET number=?,overpayment_amount=?,overpayment_policy=?,shortfall_amount=?,shortfall_policy=? WHERE id=?").run(number, overpaymentAmount, overpaymentAmount>0?"CREDIT_BALANCE":null, shortfallAmount, shortfallAmount>0?(input.shortfallPolicy||null):null, saleId);
       const addItem = db.prepare(
@@ -2502,9 +2514,9 @@ app.post("/api/sales/:id/submit", allow("SALES", "ADMIN"), (req, res) => {
       });
   const delegate = db
     .prepare(
-      "SELECT to_user_id id FROM delegations WHERE from_user_id=? AND active=1 AND scope='APPROVAL' AND date('now') BETWEEN start_date AND end_date ORDER BY id DESC LIMIT 1",
+      "SELECT u.id FROM delegations d JOIN users u ON u.id=d.to_user_id WHERE d.from_user_id=? AND d.active=1 AND d.scope='APPROVAL' AND date('now','+3 hours') BETWEEN d.start_date AND d.end_date AND u.active=1 AND u.role='ADMIN' AND u.id<>? ORDER BY d.id DESC LIMIT 1",
     )
-    .get(manager.id) as { id: number } | undefined;
+    .get(manager.id,req.user.id) as { id: number } | undefined;
   if (delegate && delegate.id !== req.user.id) manager = delegate;
 
   transaction(() => {
@@ -2727,7 +2739,7 @@ app.post("/api/approvals/:id/decision", allow("ADMIN"), (req, res) => {
         (number,instrument_type,customer_id,sale_id,payment_schedule_id,due_date,amount,currency,exchange_rate,try_amount,created_by)
         VALUES (?,?,?,?,?,?,?,?,?,?,?)`);
       for (const schedule of schedules) {
-        const number = `EVR-${new Date().getFullYear()}-${String(approval.entity_id).padStart(6, "0")}-${String(schedule.sequence_no).padStart(2, "0")}`;
+        const number = `EVR-${istanbulToday().slice(0,4)}-${String(approval.entity_id).padStart(6, "0")}-${String(schedule.sequence_no).padStart(2, "0")}`;
         addInstrument.run(
           number,
           schedule.payment_type,
@@ -2777,8 +2789,7 @@ app.get(
   "/api/shipments",
   allow("ADMIN", "SALES", "SHIPPING", "ACCOUNTING", "AUDITOR"),
   (req, res) => {
-    res.json(
-      db
+    const rows = db
         .prepare(
           `SELECT sh.id,sh.number,sh.status,sh.planned_date plannedDate,sh.actual_date actualDate,sh.delivery_address deliveryAddress,
     sh.vehicle_plate vehiclePlate,sh.driver_name driverName,sh.dispatch_number dispatchNumber,sh.recipient_name recipientName,
@@ -2786,13 +2797,14 @@ app.get(
     (SELECT COALESCE(SUM(quantity),0) FROM shipment_items WHERE shipment_id=sh.id) totalQuantity
     FROM shipments sh JOIN sales s ON s.id=sh.sale_id JOIN customers c ON c.id=sh.customer_id WHERE ${customerScope(req)} ORDER BY sh.planned_date,sh.id DESC`,
         )
-        .all(),
-    );
+        .all();
+    const groups=shipmentQuantityGroups(db,customerScope(req));
+    res.json(rows.map(row=>({...row,quantities:groups.get(Number(row.id))||[]})));
   },
 );
 
 app.get("/api/shipments/:id",allow("ADMIN","SALES","SHIPPING","ACCOUNTING","AUDITOR"),(req,res)=>{
-  const id=Number(req.params.id);const shipment=db.prepare(`SELECT sh.id,sh.number,sh.status,sh.planned_date plannedDate,sh.actual_date actualDate,sh.delivery_address deliveryAddress,sh.vehicle_plate vehiclePlate,sh.driver_name driverName,sh.dispatch_number dispatchNumber,sh.recipient_name recipientName,sh.note,s.number saleNumber,c.name customerName FROM shipments sh JOIN sales s ON s.id=sh.sale_id JOIN customers c ON c.id=sh.customer_id WHERE sh.id=?`).get(id);
+  const id=Number(req.params.id);const shipment=db.prepare(`SELECT sh.id,sh.number,sh.status,sh.planned_date plannedDate,sh.actual_date actualDate,sh.delivery_address deliveryAddress,sh.vehicle_plate vehiclePlate,sh.driver_name driverName,sh.dispatch_number dispatchNumber,sh.recipient_name recipientName,sh.note,s.number saleNumber,c.name customerName,c.is_test customerIsTest FROM shipments sh JOIN sales s ON s.id=sh.sale_id JOIN customers c ON c.id=sh.customer_id WHERE sh.id=?`).get(id);
   if(!shipment)return res.status(404).json({message:"Sevkiyat bulunamadı."});
   const items=db.prepare(`SELECT p.code,p.name,p.unit,shi.quantity FROM shipment_items shi JOIN products p ON p.id=shi.product_id WHERE shi.shipment_id=?`).all(id);res.json({shipment,items});
 });
@@ -2822,8 +2834,9 @@ app.get(
       .prepare(
         `SELECT s.id,s.number,s.status,c.id customerId,c.name customerName,c.city,c.district,c.address FROM sales s JOIN customers c ON c.id=s.customer_id WHERE s.id=?`,
       )
-      .get(Number(req.params.id));
+      .get(Number(req.params.id)) as {status:string}|undefined;
     if (!sale) return res.status(404).json({ message: "Satış bulunamadı." });
+    if(!["APPROVED","COMPLETED"].includes(sale.status))return res.status(409).json({message:"Bu sipariş henüz sevkiyata hazır değil. Önce yönetici onayı tamamlanmalıdır."});
     const items = db
       .prepare(
         `SELECT si.id saleItemId,p.id productId,p.code,p.name,p.unit,si.quantity soldQuantity,
@@ -2906,7 +2919,7 @@ app.post("/api/shipments", allow("ADMIN", "SHIPPING"), (req, res) => {
         req.user.id,
       );
     const id = Number(inserted.lastInsertRowid);
-    const number = `SVK-${new Date().getFullYear()}-${String(id).padStart(6, "0")}`;
+    const number = `SVK-${istanbulToday().slice(0,4)}-${String(id).padStart(6, "0")}`;
     db.prepare("UPDATE shipments SET number=? WHERE id=?").run(number, id);
     const add = db.prepare(
       "INSERT INTO shipment_items (shipment_id,sale_item_id,product_id,quantity) VALUES (?,?,?,?)",
@@ -3016,13 +3029,13 @@ app.get(
     n.status,n.current_holder currentHolder,
     dm.counterparty discountCompany,dm.discount_rate discountRate,dm.fee_amount discountFee,dm.commission_amount discountCommission,dm.tax_amount discountTax,dm.net_amount discountNetAmount,dm.cash_amount discountCashAmount,dm.finance_cost discountFinanceCost,dm.movement_date discountDate,dm.pricing_method discountPricingMethod,dm.annual_rate discountAnnualRate,dm.days_to_maturity discountDays,dm.with_recourse discountWithRecourse,
     em.counterparty endorsementCompany,em.settlement_amount endorsementAmount,em.movement_date endorsementDate,em.document_reference endorsementReference,
-    CAST(julianday(n.due_date)-julianday(date('now')) AS INTEGER) daysToDue,
+    CAST(julianday(n.due_date)-julianday(date('now','+3 hours')) AS INTEGER) daysToDue,
     r.receipt_date collectionDate,r.exchange_rate collectionRate,r.try_amount collectedTryAmount,
     CASE WHEN r.id IS NULL THEN NULL ELSE ROUND(n.amount*(r.exchange_rate-n.exchange_rate),2) END exchangeDifference,
     c.name customerName,s.id saleId,s.number saleNumber FROM negotiable_instruments n JOIN customers c ON c.id=n.customer_id
     LEFT JOIN sales s ON s.id=n.sale_id
     LEFT JOIN payment_schedules ps ON ps.id=n.payment_schedule_id
-    LEFT JOIN receipts r ON r.id=(SELECT MAX(r2.id) FROM receipts r2 WHERE r2.payment_schedule_id=n.payment_schedule_id AND r2.status='COMPLETED')
+    LEFT JOIN receipts r ON r.id=(SELECT MAX(r2.id) FROM receipts r2 WHERE r2.customer_id=n.customer_id AND (r2.payment_schedule_id=n.payment_schedule_id OR (n.payment_schedule_id IS NULL AND r2.reference=n.number AND r2.method=n.instrument_type)) AND r2.status='COMPLETED')
     LEFT JOIN instrument_movements dm ON dm.id=(SELECT MAX(im.id) FROM instrument_movements im WHERE im.instrument_id=n.id AND im.discount_rate IS NOT NULL)
     LEFT JOIN instrument_movements em ON em.id=(SELECT MAX(im2.id) FROM instrument_movements im2 WHERE im2.instrument_id=n.id AND im2.movement_kind='ENDORSEMENT')
     WHERE ${customerScope(req)} ORDER BY n.due_date,n.id`,
@@ -3037,6 +3050,7 @@ const instrumentIntakeSchema=z.object({
   issuer:z.string().trim().min(2).max(160),serialNumber:z.string().trim().min(1).max(80),bankName:z.string().trim().min(2).max(120),issueDate:z.string().date(),dueDate:z.string().date(),note:z.string().trim().max(500).optional()
 });
 function receiveCheck(input: z.infer<typeof instrumentIntakeSchema>, req: Request, batchId?: number, receivedDate = input.issueDate) {
+  if(receivedDate>istanbulToday())throw new Error("Çek teslim tarihi bugünden ileri olamaz. Gelecek çekleri siparişin ödeme planında izleyin.");
   const duplicate = db.prepare("SELECT id FROM negotiable_instruments WHERE instrument_type='CHECK' AND lower(trim(serial_number))=lower(?) AND lower(trim(bank_name))=lower(?) AND lower(trim(issuer))=lower(?)").get(input.serialNumber,input.bankName,input.issuer);
   if(duplicate) throw new Error(`Çek zaten kayıtlı: ${input.serialNumber}`);
   if(input.currency==="TRY"&&input.exchangeRate!==1) throw new Error("TL işlemlerde kur 1 olmalıdır.");
@@ -3044,7 +3058,7 @@ function receiveCheck(input: z.infer<typeof instrumentIntakeSchema>, req: Reques
   const tryAmount=Number((input.amount*input.exchangeRate).toFixed(2));
   const inserted=db.prepare(`INSERT INTO negotiable_instruments (number,instrument_type,customer_id,due_date,amount,currency,exchange_rate,try_amount,status,current_holder,issuer,serial_number,bank_name,issue_date,created_by,check_advance_id) VALUES (?,'CHECK',?,?,?,?,?,?,'IN_PORTFOLIO','Çelmak',?,?,?,?,?,?)`).run(randomUUID(),input.customerId,input.dueDate,input.amount,input.currency,input.exchangeRate,tryAmount,input.issuer,input.serialNumber,input.bankName,input.issueDate,req.user.id,batchId??null);
   const id=Number(inserted.lastInsertRowid);
-  const number=`EVR-${new Date().getFullYear()}-S-${String(id).padStart(6,"0")}`;
+  const number=`EVR-${istanbulToday().slice(0,4)}-S-${String(id).padStart(6,"0")}`;
   db.prepare("UPDATE negotiable_instruments SET number=? WHERE id=?").run(number,id);
   db.prepare(`INSERT INTO instrument_movements (instrument_id,from_status,to_status,counterparty,movement_date,note,created_by) VALUES (?,'PLANNED','IN_PORTFOLIO','Çelmak',?,?,?)`).run(id,receivedDate,input.note||null,req.user.id);
   postLedger({customerId:input.customerId,type:"INSTRUMENT_RECEIVED",date:receivedDate,description:`${number} ${batchId?`BAĞ-${batchId} bağlantı avansı · `:""}çek teslim alındı`,credit:tryAmount,currency:input.currency,foreignAmount:input.amount,rate:input.exchangeRate,sourceType:"INSTRUMENT_RECEIVED",sourceId:id,actorId:req.user.id});
@@ -3119,6 +3133,7 @@ const endorsementSchema = z.object({
 app.post("/api/instruments/:id/endorse", allow("ADMIN", "ACCOUNTING"), (req, res) => {
   const parsed = endorsementSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ message: "Ciro bilgileri eksik veya geçersiz." });
+  if(parsed.data.transactionDate>istanbulToday())return res.status(400).json({message:"Gerçekleşen çek işlemi gelecek tarihle kaydedilemez."});
   const instrument = db.prepare("SELECT * FROM negotiable_instruments WHERE id=?").get(Number(req.params.id)) as {id:number;number:string;status:string;amount:number;currency:string;exchange_rate:number;customer_id:number;issuer:string|null;serial_number:string|null;bank_name:string|null;instrument_type:string}|undefined;
   if (!instrument) return res.status(404).json({ message: "Ciro edilecek evrak bulunamadı." });
   if (!["IN_PORTFOLIO","GIVEN_TO_BANK"].includes(instrument.status)) return res.status(409).json({ message: "Yalnızca portföydeki veya bankadan geri alınan aktif evrak ciro edilebilir." });
@@ -3127,13 +3142,16 @@ app.post("/api/instruments/:id/endorse", allow("ADMIN", "ACCOUNTING"), (req, res
   if (parsed.data.settlementAmount > instrument.amount) return res.status(400).json({ message: "Mahsup tutarı çekin nominal tutarını aşamaz." });
   const counterparty = db.prepare(`SELECT c.id,c.name,c.balance,EXISTS(SELECT 1 FROM customer_tags ct WHERE ct.customer_id=c.id AND ct.tag='SUPPLIER') is_supplier FROM customers c WHERE c.id=? AND c.active=1`).get(parsed.data.counterpartyCustomerId) as {id:number;name:string;balance:number;is_supplier:number}|undefined;
   if (!counterparty || !counterparty.is_supplier) return res.status(400).json({ message: "Ciro yapılacak cari aktif bir tedarikçi olmalıdır." });
+  const sourceScope=db.prepare("SELECT is_test FROM customers WHERE id=?").get(instrument.customer_id) as {is_test:number};
+  const targetScope=db.prepare("SELECT is_test FROM customers WHERE id=?").get(counterparty.id) as {is_test:number};
+  if(sourceScope.is_test!==targetScope.is_test)return res.status(409).json({message:"Test carisi ile gerçek cari arasında çek cirosu yapılamaz. İki carinin test/gerçek durumu aynı olmalıdır."});
   const settlementTry = Number((parsed.data.settlementAmount * instrument.exchange_rate).toFixed(2));
   if (counterparty.balance >= 0) return res.status(409).json({ message: `${counterparty.name} carisinde kapatılabilecek açık tedarikçi borcu bulunmuyor.` });
   if (settlementTry > Number(Math.abs(counterparty.balance).toFixed(2))) return res.status(409).json({ message: `Mahsup tutarı açık tedarikçi borcunu aşıyor. En fazla ${Math.abs(counterparty.balance).toFixed(2)} TL kapatılabilir.` });
   transaction(() => {
     const movement = db.prepare(`INSERT INTO instrument_movements (instrument_id,from_status,to_status,counterparty,movement_date,note,created_by,movement_kind,counterparty_customer_id,settlement_amount,cash_amount,finance_cost,document_reference) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(instrument.id,instrument.status,"ENDORSED",counterparty.name,parsed.data.transactionDate,parsed.data.note||null,req.user.id,"ENDORSEMENT",counterparty.id,parsed.data.settlementAmount,0,0,parsed.data.documentReference);
     db.prepare("UPDATE negotiable_instruments SET status='ENDORSED',current_holder=? WHERE id=?").run(counterparty.name,instrument.id);
-    postLedger({customerId:counterparty.id,type:"INSTRUMENT_PAYMENT",date:parsed.data.transactionDate,description:`${instrument.number} ciro ile borç kapama · ${parsed.data.documentReference}`,debit:settlementTry,currency:instrument.currency,foreignAmount:parsed.data.settlementAmount,rate:instrument.exchange_rate,sourceType:"INSTRUMENT_ENDORSE",sourceId:instrument.id,actorId:req.user.id});
+    postLedger({customerId:counterparty.id,type:"INSTRUMENT_PAYMENT",date:parsed.data.transactionDate,description:`${instrument.number} ciro ile borç kapama · ${parsed.data.documentReference}`,debit:settlementTry,currency:instrument.currency,foreignAmount:parsed.data.settlementAmount,rate:instrument.exchange_rate,sourceType:"INSTRUMENT_MOVEMENT",sourceId:Number(movement.lastInsertRowid),actorId:req.user.id});
     audit(req.user.id,"INSTRUMENT_ENDORSED","negotiable_instrument",instrument.id,{status:instrument.status},{...parsed.data,counterpartyName:counterparty.name,cashAmount:0,financeCost:0,movementId:Number(movement.lastInsertRowid)},req.ip,req.correlationId);
   });
   res.json({ message: `${instrument.number}, ${counterparty.name} carisine ciro edildi. ${parsed.data.settlementAmount.toFixed(2)} ${instrument.currency} borç kapatıldı; nakit ve finansman maliyeti oluşmadı.` });
@@ -3142,6 +3160,7 @@ app.post("/api/instruments/:id/endorse", allow("ADMIN", "ACCOUNTING"), (req, res
 app.post("/api/instruments/:id/discount", allow("ADMIN", "ACCOUNTING"), (req, res) => {
   const parsed = discountSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ message: "Çek kırdırma bilgileri eksik veya geçersiz." });
+  if(parsed.data.transactionDate>istanbulToday())return res.status(400).json({message:"Gerçekleşen çek işlemi gelecek tarihle kaydedilemez."});
   const instrument = db.prepare("SELECT * FROM negotiable_instruments WHERE id=? AND instrument_type='CHECK'").get(Number(req.params.id)) as {id:number;number:string;status:string;amount:number;currency:string;due_date:string;issuer:string|null;serial_number:string|null;bank_name:string|null}|undefined;
   if (!instrument) return res.status(404).json({ message: "Kırdırılacak çek bulunamadı." });
   if (["COLLECTED","CANCELLED","ENDORSED","ASSIGNED"].includes(instrument.status)) return res.status(409).json({ message: "Tahsil edilmiş, iptal edilmiş veya devredilmiş çek kırılamaz." });
@@ -3280,7 +3299,10 @@ app.post(
     if(parsed.data.movementDate>istanbulToday())return res.status(400).json({message:"Gerçekleşen evrak hareketi gelecek tarihle kaydedilemez."});
     if (!instrument)
       return res.status(404).json({ message: "Kıymetli evrak bulunamadı." });
-    if (["COLLECTED", "CANCELLED", "ENDORSED", "ASSIGNED"].includes(instrument.status))
+    const failure=["BOUNCED","PROTESTED","RETURNED"].includes(parsed.data.status);
+    const discount=db.prepare("SELECT with_recourse FROM instrument_movements WHERE instrument_id=? AND movement_kind='DISCOUNT' ORDER BY id DESC LIMIT 1").get(instrument.id) as {with_recourse:number}|undefined;
+    const canReportFailure=failure&&(instrument.status==="ENDORSED"||(instrument.status==="ASSIGNED"&&discount?.with_recourse===1));
+    if (["COLLECTED", "CANCELLED", "ENDORSED", "ASSIGNED"].includes(instrument.status)&&!canReportFailure)
       return res
         .status(409)
         .json({
@@ -3375,7 +3397,7 @@ app.post(
             req.user.id,
           );
         const receiptId = Number(receiptResult.lastInsertRowid);
-        const receiptNumber = `THS-${new Date().getFullYear()}-${String(receiptId).padStart(6, "0")}`;
+        const receiptNumber = `THS-${istanbulToday().slice(0,4)}-${String(receiptId).padStart(6, "0")}`;
         db.prepare("UPDATE receipts SET number=? WHERE id=?").run(
           receiptNumber,
           receiptId,
@@ -3416,7 +3438,7 @@ app.post(
       if (["BOUNCED","PROTESTED","RETURNED","CANCELLED"].includes(parsed.data.status) && wasReceived && creditBalance>0.005) {
         postLedger({customerId:instrument.customer_id,type:parsed.data.status==="BOUNCED"?"INSTRUMENT_BOUNCED":"INSTRUMENT_REVERSED",date:parsed.data.movementDate,description:`${instrument.number} evrak tahsil edilemedi / iade edildi; müşteri borcu yeniden açıldı`,debit:Number(creditBalance.toFixed(2)),currency:instrument.currency,foreignAmount:instrument.amount,rate:instrument.exchange_rate,sourceType:"INSTRUMENT_MOVEMENT",sourceId:movementId,actorId:req.user.id});
         const endorsement=db.prepare("SELECT counterparty_customer_id,settlement_amount FROM instrument_movements WHERE instrument_id=? AND movement_kind='ENDORSEMENT' ORDER BY id DESC LIMIT 1").get(instrument.id) as {counterparty_customer_id:number;settlement_amount:number}|undefined;
-        if(endorsement?.counterparty_customer_id) postLedger({customerId:endorsement.counterparty_customer_id,type:"INSTRUMENT_PAYMENT_REVERSED",date:parsed.data.movementDate,description:`${instrument.number} karşılıksız; ciro ile kapatılan tedarikçi borcu yeniden açıldı`,credit:endorsement.settlement_amount*instrument.exchange_rate,currency:instrument.currency,foreignAmount:endorsement.settlement_amount,rate:instrument.exchange_rate,sourceType:"INSTRUMENT_ENDORSE_REVERSAL",sourceId:instrument.id,actorId:req.user.id});
+        if(instrument.status==="ENDORSED"&&endorsement?.counterparty_customer_id) postLedger({customerId:endorsement.counterparty_customer_id,type:"INSTRUMENT_PAYMENT_REVERSED",date:parsed.data.movementDate,description:`${instrument.number} karşılıksız; ciro ile kapatılan tedarikçi borcu yeniden açıldı`,credit:endorsement.settlement_amount*instrument.exchange_rate,currency:instrument.currency,foreignAmount:endorsement.settlement_amount,rate:instrument.exchange_rate,sourceType:"INSTRUMENT_MOVEMENT",sourceId:movementId,actorId:req.user.id});
         if(instrument.payment_schedule_id) db.prepare("UPDATE payment_schedules SET status='PLANNED',paid_amount=0 WHERE id=?").run(instrument.payment_schedule_id);
       }
       audit(

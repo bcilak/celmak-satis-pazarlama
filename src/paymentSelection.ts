@@ -16,3 +16,8 @@ export function distributedPaymentTypes(rows:SelectedPaymentRow[],requestedCount
   const count=Math.max(types.length,Math.min(24,Math.max(1,Math.trunc(requestedCount)||1)));
   return Array.from({length:count},(_,index)=>types[index%types.length]);
 }
+
+/** A fully advance-funded order has no remaining installments to complete. */
+export function hasIncompleteSplitPayment(method:string,fullyFromAdvance:boolean,rows:SelectedPaymentRow[]):boolean {
+  return method==="SPLIT"&&!fullyFromAdvance&&(!rows.length||rows.some(row=>!Number.isFinite(row.amount)||row.amount<=0||!row.dueDate));
+}

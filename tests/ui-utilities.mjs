@@ -97,3 +97,25 @@ assert.equal(openingValues.parseOpeningAmount('-0.01'),-0.01);
 assert.equal(openingValues.parseOpeningAmount('1.234,56'),1234.56);
 assert.equal(openingValues.parseOpeningAmount('1e999'),'invalid');
 console.log('PASS: imported sub-lira debts and advances retain cents; overflowing amounts rejected');
+
+const {hasIncompleteSplitPayment}=await import('../src/paymentSelection.ts');
+const unfinished=[{paymentType:'CHECK',dueDate:'',amount:0}];
+assert.equal(hasIncompleteSplitPayment('SPLIT',false,unfinished),true);
+assert.equal(hasIncompleteSplitPayment('SPLIT',true,unfinished),false);
+assert.equal(hasIncompleteSplitPayment('SPLIT',true,[]),false);
+assert.equal(hasIncompleteSplitPayment('SPLIT',false,[{paymentType:'CASH',dueDate:'2026-11-20',amount:0.01}]),false);
+console.log('PASS: full advance funding does not require zero-value split installments; partial funding still requires dates and positive amounts.');
+
+const {filterShipments}=await import('../src/shipmentFilters.ts');
+const shipments=[{id:1,number:'SVK-001',saleNumber:'SAT-001',customerName:'İŞ TARIM',status:'DELIVERED',plannedDate:'2026-11-01',actualDate:'2026-11-20',vehiclePlate:'10 ABC 10'},{id:2,number:'SVK-002',saleNumber:'SAT-002',customerName:'Örnek',status:'PLANNED',plannedDate:'2026-11-10'}];
+assert.deepEqual(filterShipments(shipments,new URLSearchParams('ara=is+abc&durum=DELIVERED')).map(x=>x.id),[1]);
+assert.deepEqual(filterShipments(shipments,new URLSearchParams('baslangic=2026-11-15&bitis=2026-11-25')).map(x=>x.id),[1]);
+assert.deepEqual(filterShipments(shipments,new URLSearchParams('durum=OPEN')).map(x=>x.id),[2]);
+assert.deepEqual(filterShipments(shipments,new URLSearchParams('kayit=2')).map(x=>x.id),[2]);
+assert.equal(filterShipments(shipments,new URLSearchParams('baslangic=2026-12-01&bitis=2026-11-01')).length,0);
+console.log('PASS: shipment search, status and record filters share results; delivered date drives date filters and reversed ranges return no records.');
+
+const {scopeNavigationHref}=await import('../src/scopeNavigation.ts');
+const changedScope=new URL(scopeNavigationHref('http://local/sevkiyatlar?scope=TEST&kayit=7&saleId=9&kopya=8&customerId=2&scheduleId=4&siparis=SAT-1&sayfa=3&page=5&ara=tarim&baslangic=2026-01-01#sevkiyat-listesi'));
+assert.equal(changedScope.pathname,'/sevkiyatlar');assert.equal(changedScope.search,'?ara=tarim&baslangic=2026-01-01');assert.equal(changedScope.hash,'#sevkiyat-listesi');
+console.log('PASS: changing real/test scope clears old record selections and pagination while retaining reusable search/date filters.');

@@ -42,6 +42,8 @@ try {
  const allBefore=await request('/account-activity?scope=ALL');
  await request(`/customers/${id}/test-status`,'PUT',{isTest:true});
  assert.equal((await request(`/customers/${id}`)).customer.isTest,1);
+ assert.equal((await request(`/sales/${sale.id}/detail`)).sale.customerIsTest,1);
+ assert.equal((await request(`/shipments/${shipment.id}`)).shipment.customerIsTest,1);
  for(const path of endpoints){
    const real=await request(path),test=await request(path+'?scope=TEST'),all=await request(path+'?scope=ALL');
    assert.deepEqual(all,path==='/customers'?before.get(path).map(c=>({...c,isTest:c.id===id?1:0})):before.get(path),path+' historical data changed');

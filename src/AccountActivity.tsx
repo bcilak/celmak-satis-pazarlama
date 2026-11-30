@@ -1,3 +1,4 @@
+import { SavedViews } from "./SavedViews";
 import { transactionTypeLabel } from "./transactionLabels";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { NavLink, useSearchParams } from "react-router-dom";
@@ -43,6 +44,7 @@ export function AccountActivity({user}:{user:User}) {
   };
   return <>
     <header className="page-head"><div><span className="eyebrow">CARİ EKSTRE</span><h1>Cari hesap ve sevkiyat hareketleri</h1><p>Ödeme, borç, alacak ve sevk edilen ürünleri tarih sırasıyla inceleyin.</p></div><div className="head-actions no-print"><button type="button" className="mini-btn" onClick={()=>setRevision(x=>x+1)}><RefreshCw/>Yenile</button><button type="button" className="primary-btn" disabled={!data?.rows.length||exporting} onClick={exportAll}><Download/>{exporting?"Dosya hazırlanıyor…":"Filtredeki tüm hareketleri CSV indir"}</button><button type="button" className="mini-btn" disabled={!data?.rows.length} onClick={exportPage}><Download/>Bu sayfayı CSV indir</button><button type="button" className="mini-btn" disabled={!data} onClick={()=>window.print()}><Printer/>Bu sayfayı yazdır</button></div></header>
+    <SavedViews userId={user.id}/>
     {exportError&&<p className="error-box no-print" role="alert">{exportError}</p>}
     <p className="info-note">Veri kapsamı: {(params.get("scope")||sessionStorage.getItem("celmak-data-scope")||"REAL")==="REAL"?"Gerçek cariler":(params.get("scope")||sessionStorage.getItem("celmak-data-scope"))==="TEST"?"Test carileri":"Tüm cariler (test dahil)"}</p>
     <section className="panel activity-filters no-print">

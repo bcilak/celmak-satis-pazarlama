@@ -122,7 +122,7 @@ export function MoneyInput({
 // pozitif cari bakiye = henüz evrak veya ödeme ile karşılanmamış (evraksız) alacaktır.
 
 export function UnbackedReceivableBadge({ balance }: { balance: number }) {
-  if (balance <= 0.01) return null;
+  if (balance <= 0.009) return null;
   return (
     <span className="unbacked-badge" role="img" aria-label="Evraksız alacak var" title={`Evraksız alacak: ${money(balance)} — çek/senet ya da ödeme ile karşılanmamış cari borç`}>
       !
@@ -131,7 +131,7 @@ export function UnbackedReceivableBadge({ balance }: { balance: number }) {
 }
 
 export function UnbackedReceivableNotice({ balance }: { balance: number }) {
-  if (balance <= 0.01) return null;
+  if (balance <= 0.009) return null;
   return (
     <div className="unbacked-notice" role="status">
       <TriangleAlert />
@@ -244,7 +244,7 @@ type SaleDoc = {
     id: number; number: string; status: string; note?: string; paymentMethod: string; shortfallAmount?: number; shortfallPolicy?: string | null; overpaymentAmount?: number; overpaymentPolicy?: string | null; cardInstallments?: number | null; orderKind?: "MACHINE" | "SPARE_PART";
     subtotal: number; vatTotal: number; grandTotal: number; downPayment: number; advanceAmount: number;
     currency: string; exchangeRate: number; createdAt: string; orderDate?: string; approvedAt?: string | null;
-    customerId: number; customerCode: string; customerName: string; customerTaxNumber?: string; customerTaxOffice?: string; customerPhone?: string; customerEmail?: string; customerCity?: string; customerDistrict?: string; customerAddress?: string;
+    customerId: number; customerCode: string; customerName: string; customerIsTest?: number; customerTaxNumber?: string; customerTaxOffice?: string; customerPhone?: string; customerEmail?: string; customerCity?: string; customerDistrict?: string; customerAddress?: string;
     formName?: string | null; createdBy: string; approvalAssignee?: string;
   };
   items: { id: number; productId: number; code: string; name: string; unit: string; model?: string; productGroup?: string; quantity: number; unitPrice: number; vatRate: number; lineTotal: number; shippedQuantity: number; deliveredQuantity?:number; returnedQuantity: number }[];
@@ -260,16 +260,14 @@ export type { SaleDoc };
 const ORDER_FORM_ROWS = 14;
 
 export function SalePrint() {
-  const { id } = useParams();
-  const [data, setData] = useState<SaleDoc | null>(null);
-  const [error, setError] = useState("");
+  const {id}=useParams();
+  return <SalePrintContent key={id} id={id}/>;
+}
+function SalePrintContent({id}:{id:string|undefined}) {
+  const {data,error,loading,reload}=useRemoteResource<SaleDoc>(`/sales/${id}/detail`);
   const [formName, setFormName] = useState("");
   const [confirmedName, setConfirmedName] = useState("");
-  useEffect(() => {
-    api<SaleDoc>(`/sales/${id}/detail`).then(setData).catch((e) => setError(e.message));
-  }, [id]);
-  if (error) return <div className="error-box">{error}</div>;
-  if (!data) return <div className="loading">Sipariş formu hazırlanıyor…</div>;
+  if (!data) return <ListLoadStatus loading={loading} error={error} onRetry={reload}/>;
   const printedName=data.sale.formName?.trim()||confirmedName;
   if (!printedName) return (
     <section className="panel no-print">
@@ -303,6 +301,7 @@ export function SalePrint() {
         {!data.sale.formName&&<button type="button" className="mini-btn" onClick={() => setConfirmedName("")}>İsmi değiştir</button>}
       </div>
       <div className="order-form">
+        {!!s.customerIsTest&&<p className="shipment-status-notice"><b>TEST CARİSİ — GERÇEK İŞLEM DEĞİLDİR</b></p>}
         <header className="of-head">
           <img src={celmakLogo} alt="Çelmak Tarım Makinaları" />
           <div className="of-company">
@@ -766,7 +765,7 @@ export function SaleAmendPanel({ data, canAmend, onDone }: { data: SaleDoc; canA
     })));
   };
   const patchPlan = (index: number, change: Partial<PlanRow>) => setPlan((cur) => cur.map((x, i) => (i === index ? { ...x, ...change } : x)));
-  const changed = lines.some((l) => !l.original || l.quantity !== l.original.quantity || Math.abs(lineTotal(l) - l.original.lineTotal) >= 0.01 || l.vatRate !== data.items.find(x=>x.id===l.saleItemId)?.vatRate);
+  const changed = lines.some((l) => !l.original || l.quantity !== l.original.quantity || Math.abs(lineTotal(l) - l.original.lineTotal) > 0.009 || l.vatRate !== data.items.find(x=>x.id===l.saleItemId)?.vatRate);
   const invalid = lines.find((l) => l.quantity < l.shipped || (l.quantity > 0 && l.unitPrice <= 0));
   const kindOk = (p: Product) => (s.orderKind === "SPARE_PART" ? p.partCategory !== "MACHINE" : p.partCategory === "MACHINE");
   const words = search.trim().toLocaleLowerCase("tr-TR").split(/\s+/).filter(Boolean);
@@ -824,7 +823,7 @@ export function SaleAmendPanel({ data, canAmend, onDone }: { data: SaleDoc; canA
               <tbody>
                 {lines.map((l) => {
                   const removed = l.quantity === 0;
-                  const changedLine = !l.original || l.quantity !== l.original.quantity || Math.abs(lineTotal(l) - l.original.lineTotal) >= 0.01;
+                  const changedLine = !l.original || l.quantity !== l.original.quantity || Math.abs(lineTotal(l) - l.original.lineTotal) > 0.009;
                   return (
                     <tr key={l.key} className={removed ? "muted-row" : changedLine ? "changed-row" : ""}>
                       <td><b>{l.name}</b><small>{l.detail}{!l.original ? " · yeni kalem" : l.original.quantity !== l.quantity ? ` · önce ${qty(l.original.quantity)}` : ""}</small></td>
