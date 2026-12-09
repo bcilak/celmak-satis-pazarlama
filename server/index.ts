@@ -1362,6 +1362,104 @@ function openingBalanceOf(customerId: number) {
   return { date: first.date, currency: first.currency || "TRY", exchangeRate: rate, amount: Number((net.n / rate).toFixed(2)), tryAmount: Number(net.n.toFixed(2)) };
 }
 
+// Eski dönem: cari kartından tek cariye elle devir bakiyesi ve siparişe bağlı olmayan eski çek / senetler.
+app.get("/api/customers/:id/legacy", allow("ADMIN", "ACCOUNTING", "AUDITOR"), (req, res) => {
+  const customerId = Number(req.params.id);
+  const customer = db.prepare("SELECT id,name,balance,active FROM customers WHERE id=?").get(customerId) as { id: number; name: string; balance: number; active: number } | undefined;
+  if (!customer) return res.status(404).json({ message: "Cari bulunamadı." });
+  const instruments = db.prepare(`SELECT n.id,n.number,n.instrument_type instrumentType,n.issuer,n.serial_number serialNumber,n.bank_name bankName,n.issue_date issueDate,n.due_date dueDate,
+      n.amount,n.currency,n.exchange_rate exchangeRate,n.try_amount tryAmount,n.status,n.current_holder currentHolder,lm.movement_date receivedDate,lm.note,
+      EXISTS(SELECT 1 FROM account_transactions t WHERE t.source_type='LEGACY_INSTRUMENT' AND t.source_id=n.id) includedInOpening
+    FROM negotiable_instruments n JOIN instrument_movements lm ON lm.instrument_id=n.id AND lm.movement_kind='LEGACY_INTAKE'
+    WHERE n.customer_id=? ORDER BY n.due_date,n.id`).all(customerId);
+  res.json({ customer: { id: customer.id, name: customer.name, balance: customer.balance, active: customer.active }, opening: openingBalanceOf(customerId), instruments });
+});
+
+const singleOpeningSchema = z.object({
+  amount: z.number().finite().multipleOf(0.01).refine((v) => Math.abs(v) >= 0.01 && Math.abs(v) < 1e11, "Tutar geçersiz."),
+  currency: z.enum(["TRY", "USD", "EUR"]).default("TRY"),
+  exchangeRate: z.number().positive().default(1),
+  date: z.string().date(),
+  note: z.string().trim().max(300).optional(),
+});
+app.post("/api/customers/:id/opening-balance", allow("ADMIN", "ACCOUNTING"), (req, res) => {
+  const parsed = singleOpeningSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ message: "Eski dönem bakiyesi için tutar, tarih ve para birimi zorunludur." });
+  const input = parsed.data;
+  if (input.currency === "TRY" && input.exchangeRate !== 1) return res.status(400).json({ message: "TL işlemlerde kur 1 olmalıdır." });
+  if (input.date > istanbulToday()) return res.status(400).json({ message: "Devir tarihi bugünden ileri olamaz." });
+  const customerId = Number(req.params.id);
+  const customer = db.prepare("SELECT id,name FROM customers WHERE id=? AND active=1").get(customerId) as { id: number; name: string } | undefined;
+  if (!customer) return res.status(404).json({ message: "Cari bulunamadı veya pasif." });
+  try {
+    transaction(() => {
+      if (db.prepare("SELECT 1 FROM account_transactions WHERE customer_id=? AND transaction_type='OPENING_BALANCE'").get(customerId))
+        throw new Error("Bu cariye daha önce eski dönem bakiyesi girilmiş. Tutar yanlışsa Düzelt ile değiştirin.");
+      const tryAmount = Number((Math.abs(input.amount) * input.exchangeRate).toFixed(2));
+      postLedger({ customerId, type: "OPENING_BALANCE", date: input.date, description: `Açılış bakiyesi (devir)${input.note ? ` · ${input.note}` : ""}`.slice(0, 300),
+        debit: input.amount > 0 ? tryAmount : 0, credit: input.amount < 0 ? tryAmount : 0, currency: input.currency, foreignAmount: Math.abs(input.amount), rate: input.exchangeRate,
+        sourceType: "OPENING_BALANCE", sourceId: customerId, actorId: req.user.id });
+      audit(req.user.id, "OPENING_BALANCE_POSTED", "customer", customerId, null, { ...input, manual: true }, req.ip, req.correlationId);
+    });
+  } catch (error) { return res.status(409).json({ message: error instanceof Error ? error.message : "Eski dönem bakiyesi kaydedilemedi." }); }
+  res.status(201).json({ message: `${customer.name} carisine eski dönem ${input.amount > 0 ? "borcu" : "avansı"} işlendi.` });
+});
+
+const legacyInstrumentSchema = z.object({
+  instrumentType: z.enum(["CHECK", "PROMISSORY_NOTE"]),
+  amount: z.number().positive().multipleOf(0.01).max(1e11),
+  currency: z.enum(["TRY", "USD", "EUR"]).default("TRY"),
+  exchangeRate: z.number().positive().default(1),
+  issuer: z.string().trim().min(2).max(160),
+  serialNumber: z.string().trim().min(1).max(80),
+  bankName: z.string().trim().max(120).optional().transform((v) => v || undefined),
+  issueDate: z.string().date(),
+  dueDate: z.string().date(),
+  receivedDate: z.string().date(),
+  balanceEffect: z.enum(["INCLUDED_IN_OPENING", "REDUCE_BALANCE"]),
+  note: z.string().trim().max(500).optional().transform((v) => v || undefined),
+});
+app.post("/api/customers/:id/legacy-instruments", allow("ADMIN", "ACCOUNTING"), (req, res) => {
+  const parsed = legacyInstrumentSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ message: "Evrak türü, tutar, keşideci / borçlu, seri no ve tarihler zorunludur." });
+  const input = parsed.data;
+  const customerId = Number(req.params.id);
+  const label = input.instrumentType === "CHECK" ? "Çek" : "Senet";
+  if (input.instrumentType === "CHECK" && !input.bankName) return res.status(400).json({ message: "Çek için banka adı zorunludur." });
+  if (input.currency === "TRY" && input.exchangeRate !== 1) return res.status(400).json({ message: "TL işlemlerde kur 1 olmalıdır." });
+  if (input.receivedDate > istanbulToday()) return res.status(400).json({ message: "Teslim alma tarihi bugünden ileri olamaz." });
+  if (input.dueDate < input.issueDate) return res.status(400).json({ message: `${label} vadesi düzenleme tarihinden önce olamaz.` });
+  const customer = db.prepare("SELECT id,name FROM customers WHERE id=? AND active=1").get(customerId) as { id: number; name: string } | undefined;
+  if (!customer) return res.status(404).json({ message: "Cari bulunamadı veya pasif." });
+  let created: { id: number; number: string };
+  try {
+    created = transaction(() => {
+      const duplicate = input.instrumentType === "CHECK"
+        ? db.prepare("SELECT number FROM negotiable_instruments WHERE instrument_type='CHECK' AND lower(trim(serial_number))=lower(?) AND lower(trim(bank_name))=lower(?) AND lower(trim(issuer))=lower(?)").get(input.serialNumber, input.bankName ?? "", input.issuer)
+        : db.prepare("SELECT number FROM negotiable_instruments WHERE instrument_type='PROMISSORY_NOTE' AND customer_id=? AND lower(trim(serial_number))=lower(?) AND lower(trim(issuer))=lower(?)").get(customerId, input.serialNumber, input.issuer);
+      if (duplicate) throw new Error(`Bu ${label.toLowerCase()} zaten kayıtlı (${(duplicate as { number: string }).number}).`);
+      const tryAmount = Number((input.amount * input.exchangeRate).toFixed(2));
+      const inserted = db.prepare(`INSERT INTO negotiable_instruments (number,instrument_type,customer_id,due_date,amount,currency,exchange_rate,try_amount,status,current_holder,issuer,serial_number,bank_name,issue_date,created_by) VALUES (?,?,?,?,?,?,?,?,'IN_PORTFOLIO','Çelmak',?,?,?,?,?)`)
+        .run(`TMP-LEGACY-${randomUUID()}`, input.instrumentType, customerId, input.dueDate, input.amount, input.currency, input.exchangeRate, tryAmount, input.issuer, input.serialNumber, input.bankName ?? null, input.issueDate, req.user.id);
+      const id = Number(inserted.lastInsertRowid);
+      const number = `EVR-ESK-${input.instrumentType === "CHECK" ? "C" : "S"}-${String(id).padStart(6, "0")}`;
+      db.prepare("UPDATE negotiable_instruments SET number=? WHERE id=?").run(number, id);
+      db.prepare("INSERT INTO instrument_movements (instrument_id,from_status,to_status,counterparty,movement_date,note,created_by,movement_kind) VALUES (?,'PLANNED','IN_PORTFOLIO','Çelmak',?,?,?,'LEGACY_INTAKE')")
+        .run(id, input.receivedDate, input.note ?? null, req.user.id);
+      // Teslim kaydı her zaman yazılır: karşılıksız / iade / tahsil akışları bu kayda bakarak müşteri borcunu doğru açar veya kapatır.
+      postLedger({ customerId, type: "INSTRUMENT_RECEIVED", date: input.receivedDate, description: `${number} eski dönem ${label.toLowerCase()}i teslim alındı · ${input.serialNumber}`.slice(0, 300),
+        credit: tryAmount, currency: input.currency, foreignAmount: input.amount, rate: input.exchangeRate, sourceType: "INSTRUMENT_RECEIVED", sourceId: id, actorId: req.user.id });
+      // Devir bakiyesi net girildiyse (evrak zaten düşülmüşse) aynı tutar karşılık satırıyla geri eklenir; cari bakiyesi değişmez.
+      if (input.balanceEffect === "INCLUDED_IN_OPENING")
+        postLedger({ customerId, type: "LEGACY_INSTRUMENT", date: input.receivedDate, description: `${number} eski dönem ${label.toLowerCase()}i · devir bakiyesinde zaten düşülmüş`.slice(0, 300),
+          debit: tryAmount, currency: input.currency, foreignAmount: input.amount, rate: input.exchangeRate, sourceType: "LEGACY_INSTRUMENT", sourceId: id, actorId: req.user.id });
+      audit(req.user.id, "LEGACY_INSTRUMENT_RECEIVED", "negotiable_instrument", id, null, { number, customerId, ...input }, req.ip, req.correlationId);
+      return { id, number };
+    });
+  } catch (error) { return res.status(409).json({ message: error instanceof Error ? error.message : "Eski dönem evrakı kaydedilemedi." }); }
+  res.status(201).json({ ...created, message: `${created.number} eski dönem ${label.toLowerCase()}i portföye alındı${input.balanceEffect === "REDUCE_BALANCE" ? " ve cari bakiyesinden düşüldü" : "; cari bakiyesi değişmedi"}.` });
+});
+
 const receiptSchema = z.object({
   customerId: z.number().int().positive(),
   saleId: z.number().int().positive().optional(),
@@ -3033,12 +3131,13 @@ app.get(
     CAST(julianday(n.due_date)-julianday(date('now','+3 hours')) AS INTEGER) daysToDue,
     r.receipt_date collectionDate,r.exchange_rate collectionRate,r.try_amount collectedTryAmount,
     CASE WHEN r.id IS NULL THEN NULL ELSE ROUND(n.amount*(r.exchange_rate-n.exchange_rate),2) END exchangeDifference,
-    c.name customerName,s.id saleId,s.number saleNumber FROM negotiable_instruments n JOIN customers c ON c.id=n.customer_id
+    c.name customerName,s.id saleId,s.number saleNumber,
+    EXISTS(SELECT 1 FROM instrument_movements lm WHERE lm.instrument_id=n.id AND lm.movement_kind='LEGACY_INTAKE') legacy FROM negotiable_instruments n JOIN customers c ON c.id=n.customer_id
     LEFT JOIN sales s ON s.id=n.sale_id
     LEFT JOIN payment_schedules ps ON ps.id=n.payment_schedule_id
     LEFT JOIN receipts r ON r.id=(SELECT MAX(r2.id) FROM receipts r2 WHERE r2.customer_id=n.customer_id AND (r2.payment_schedule_id=n.payment_schedule_id OR (n.payment_schedule_id IS NULL AND r2.reference=n.number AND r2.method=n.instrument_type)) AND r2.status='COMPLETED')
     LEFT JOIN instrument_movements dm ON dm.id=(SELECT MAX(im.id) FROM instrument_movements im WHERE im.instrument_id=n.id AND im.discount_rate IS NOT NULL)
-    LEFT JOIN instrument_movements em ON em.id=(SELECT MAX(im2.id) FROM instrument_movements im2 WHERE im2.instrument_id=n.id AND im2.movement_kind='ENDORSEMENT')
+    LEFT JOIN instrument_movements em ON em.movement_kind='ENDORSEMENT' AND em.id=(SELECT MAX(im2.id) FROM instrument_movements im2 WHERE im2.instrument_id=n.id AND im2.movement_kind IN ('ENDORSEMENT','ENDORSEMENT_REVERSAL'))
     WHERE ${customerScope(req)} ORDER BY n.due_date,n.id`,
         )
         .all(),
@@ -3127,8 +3226,10 @@ const endorsementSchema = z.object({
   counterpartyCustomerId: z.number().int().positive(),
   settlementAmount: z.number().positive(),
   transactionDate: z.string().date(),
-  documentReference: z.string().trim().min(1).max(100),
+  documentReference: z.string().trim().max(100).optional().transform((v) => v || undefined),
   note: z.string().trim().max(500).optional(),
+  // Tedarikçide borç yoksa veya yetmiyorsa ciro ancak bu açık onayla kaydedilir; fazlası tedarikçide avansımız olur.
+  allowSupplierAdvance: z.boolean().optional(),
 });
 
 app.post("/api/instruments/:id/endorse", allow("ADMIN", "ACCOUNTING"), (req, res) => {
@@ -3147,15 +3248,67 @@ app.post("/api/instruments/:id/endorse", allow("ADMIN", "ACCOUNTING"), (req, res
   const targetScope=db.prepare("SELECT is_test FROM customers WHERE id=?").get(counterparty.id) as {is_test:number};
   if(sourceScope.is_test!==targetScope.is_test)return res.status(409).json({message:"Test carisi ile gerçek cari arasında çek cirosu yapılamaz. İki carinin test/gerçek durumu aynı olmalıdır."});
   const settlementTry = Number((parsed.data.settlementAmount * instrument.exchange_rate).toFixed(2));
-  if (counterparty.balance >= 0) return res.status(409).json({ message: `${counterparty.name} carisinde kapatılabilecek açık tedarikçi borcu bulunmuyor.` });
-  if (settlementTry > Number(Math.abs(counterparty.balance).toFixed(2))) return res.status(409).json({ message: `Mahsup tutarı açık tedarikçi borcunu aşıyor. En fazla ${Math.abs(counterparty.balance).toFixed(2)} TL kapatılabilir.` });
+  const openDebt = Number(Math.max(0, -counterparty.balance).toFixed(2));
+  const excess = Number(Math.max(0, settlementTry - openDebt).toFixed(2));
+  if (excess > 0 && !parsed.data.allowSupplierAdvance)
+    return res.status(409).json({
+      code: "SUPPLIER_DEBT_EXCEEDED", openDebt, excess,
+      message: openDebt > 0
+        ? `Mahsup tutarı açık tedarikçi borcunu aşıyor. En fazla ${openDebt.toFixed(2)} TL kapatılabilir.`
+        : `${counterparty.name} carisinde kapatılabilecek açık tedarikçi borcu bulunmuyor.`,
+    });
+  const reference = parsed.data.documentReference;
   transaction(() => {
-    const movement = db.prepare(`INSERT INTO instrument_movements (instrument_id,from_status,to_status,counterparty,movement_date,note,created_by,movement_kind,counterparty_customer_id,settlement_amount,cash_amount,finance_cost,document_reference) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(instrument.id,instrument.status,"ENDORSED",counterparty.name,parsed.data.transactionDate,parsed.data.note||null,req.user.id,"ENDORSEMENT",counterparty.id,parsed.data.settlementAmount,0,0,parsed.data.documentReference);
+    const movement = db.prepare(`INSERT INTO instrument_movements (instrument_id,from_status,to_status,counterparty,movement_date,note,created_by,movement_kind,counterparty_customer_id,settlement_amount,cash_amount,finance_cost,document_reference) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(instrument.id,instrument.status,"ENDORSED",counterparty.name,parsed.data.transactionDate,parsed.data.note||null,req.user.id,"ENDORSEMENT",counterparty.id,parsed.data.settlementAmount,0,0,reference??null);
     db.prepare("UPDATE negotiable_instruments SET status='ENDORSED',current_holder=? WHERE id=?").run(counterparty.name,instrument.id);
-    postLedger({customerId:counterparty.id,type:"INSTRUMENT_PAYMENT",date:parsed.data.transactionDate,description:`${instrument.number} ciro ile borç kapama · ${parsed.data.documentReference}`,debit:settlementTry,currency:instrument.currency,foreignAmount:parsed.data.settlementAmount,rate:instrument.exchange_rate,sourceType:"INSTRUMENT_MOVEMENT",sourceId:Number(movement.lastInsertRowid),actorId:req.user.id});
-    audit(req.user.id,"INSTRUMENT_ENDORSED","negotiable_instrument",instrument.id,{status:instrument.status},{...parsed.data,counterpartyName:counterparty.name,cashAmount:0,financeCost:0,movementId:Number(movement.lastInsertRowid)},req.ip,req.correlationId);
+    postLedger({customerId:counterparty.id,type:"INSTRUMENT_PAYMENT",date:parsed.data.transactionDate,description:`${instrument.number} ciro ile ${excess > 0 ? (openDebt > 0 ? "borç kapama ve verilen avans" : "verilen avans") : "borç kapama"}${reference ? ` · ${reference}` : ""}`,debit:settlementTry,currency:instrument.currency,foreignAmount:parsed.data.settlementAmount,rate:instrument.exchange_rate,sourceType:"INSTRUMENT_MOVEMENT",sourceId:Number(movement.lastInsertRowid),actorId:req.user.id});
+    audit(req.user.id,"INSTRUMENT_ENDORSED","negotiable_instrument",instrument.id,{status:instrument.status},{...parsed.data,counterpartyName:counterparty.name,cashAmount:0,financeCost:0,openDebt,supplierAdvance:excess,movementId:Number(movement.lastInsertRowid)},req.ip,req.correlationId);
   });
-  res.json({ message: `${instrument.number}, ${counterparty.name} carisine ciro edildi. ${parsed.data.settlementAmount.toFixed(2)} ${instrument.currency} borç kapatıldı; nakit ve finansman maliyeti oluşmadı.` });
+  const tl = (v: number) => `${v.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} TL`;
+  res.json({ message: excess > 0
+    ? `${instrument.number}, ${counterparty.name} carisine ciro edildi. ${openDebt > 0 ? `${tl(openDebt)} borç kapandı, ` : ""}${tl(excess)} tedarikçide avansımız olarak kaldı.`
+    : `${instrument.number}, ${counterparty.name} carisine ciro edildi. ${parsed.data.settlementAmount.toFixed(2)} ${instrument.currency} borç kapatıldı; nakit ve finansman maliyeti oluşmadı.` });
+});
+
+// Ciroyu geri alma: çek ciro öncesi durumuna (portföy / banka) döner, tedarikçiye işlenen tutar ters kayıtla kapanır.
+// Eski kayıtlar silinmez; müşteri carisi ciroda değişmediği için burada da değişmez.
+const endorsementReversalSchema = z.object({
+  reason: z.string().trim().min(3).max(300),
+  date: z.string().date(),
+});
+app.post("/api/instruments/:id/endorsement/reverse", allow("ADMIN", "ACCOUNTING"), (req, res) => {
+  const parsed = endorsementReversalSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ message: "Geri alma tarihi ve en az 3 karakterlik neden zorunludur." });
+  const { reason, date } = parsed.data;
+  if (date > istanbulToday()) return res.status(400).json({ message: "Ciro geri alma tarihi bugünden ileri olamaz." });
+  const instrument = db.prepare("SELECT id,number,status,currency,exchange_rate FROM negotiable_instruments WHERE id=?").get(Number(req.params.id)) as { id: number; number: string; status: string; currency: string; exchange_rate: number } | undefined;
+  if (!instrument) return res.status(404).json({ message: "Evrak bulunamadı." });
+  if (instrument.status !== "ENDORSED") return res.status(409).json({ message: "Yalnızca ciro edilmiş durumdaki evrakın cirosu geri alınabilir. Karşılıksız çıkan veya tahsil edilen evrakta geri alma yapılamaz." });
+  const endorsement = db.prepare("SELECT id,from_status fromStatus,movement_date movementDate,movement_kind kind,counterparty,counterparty_customer_id counterpartyId FROM instrument_movements WHERE instrument_id=? AND to_status='ENDORSED' ORDER BY id DESC LIMIT 1").get(instrument.id) as { id: number; fromStatus: string | null; movementDate: string; kind: string | null; counterparty: string | null; counterpartyId: number | null } | undefined;
+  if (!endorsement) return res.status(409).json({ message: "Bu evrakın ciro kaydı bulunamadı." });
+  if (date < endorsement.movementDate) return res.status(400).json({ message: `Geri alma tarihi ciro tarihinden (${endorsement.movementDate.split("-").reverse().join(".")}) önce olamaz.` });
+  const restoreStatus = endorsement.fromStatus === "GIVEN_TO_BANK" ? "GIVEN_TO_BANK" : "IN_PORTFOLIO";
+  const restoreHolder = restoreStatus === "GIVEN_TO_BANK"
+    ? ((db.prepare("SELECT counterparty FROM instrument_movements WHERE instrument_id=? AND id<? AND to_status='GIVEN_TO_BANK' ORDER BY id DESC LIMIT 1").get(instrument.id, endorsement.id) as { counterparty: string | null } | undefined)?.counterparty ?? null)
+    : "Çelmak";
+  // Ciroyla tedarikçiye işlenen satır: yeni kayıtlarda hareket numarasıyla, eski kayıtlarda evrak numarasıyla bağlıdır.
+  const ledgerRow = endorsement.kind === "ENDORSEMENT" && endorsement.counterpartyId
+    ? (db.prepare(`SELECT id,customer_id customerId,debit,currency,foreign_amount foreignAmount,exchange_rate rate FROM account_transactions
+        WHERE transaction_type='INSTRUMENT_PAYMENT' AND customer_id=? AND ((source_type='INSTRUMENT_MOVEMENT' AND source_id=?) OR (source_type='INSTRUMENT_ENDORSE' AND source_id=?))
+          AND NOT EXISTS (SELECT 1 FROM account_transactions r WHERE r.reversal_of_id=account_transactions.id)
+        ORDER BY id DESC LIMIT 1`).get(endorsement.counterpartyId, endorsement.id, instrument.id) as { id: number; customerId: number; debit: number; currency: string; foreignAmount: number; rate: number } | undefined)
+    : undefined;
+  if (endorsement.kind === "ENDORSEMENT" && endorsement.counterpartyId && !ledgerRow)
+    return res.status(409).json({ message: "Ciroya ait tedarikçi cari kaydı bulunamadı; geri alma yapılmadı. Lütfen cari hareketleri kontrol edin." });
+  transaction(() => {
+    const movement = db.prepare("INSERT INTO instrument_movements (instrument_id,from_status,to_status,counterparty,movement_date,note,created_by,movement_kind,counterparty_customer_id) VALUES (?,?,?,?,?,?,?,?,?)")
+      .run(instrument.id, "ENDORSED", restoreStatus, restoreHolder, date, `Ciro geri alındı: ${reason}`, req.user.id, "ENDORSEMENT_REVERSAL", endorsement.counterpartyId);
+    const movementId = Number(movement.lastInsertRowid);
+    db.prepare("UPDATE negotiable_instruments SET status=?,current_holder=? WHERE id=?").run(restoreStatus, restoreHolder, instrument.id);
+    if (ledgerRow) postLedger({ customerId: ledgerRow.customerId, type: "ENDORSEMENT_REVERSAL", date, description: `${instrument.number} cirosu geri alındı · ${reason}`.slice(0, 300), credit: ledgerRow.debit, currency: ledgerRow.currency, foreignAmount: ledgerRow.foreignAmount, rate: ledgerRow.rate, sourceType: "INSTRUMENT_MOVEMENT", sourceId: movementId, actorId: req.user.id, reversalOfId: ledgerRow.id });
+    audit(req.user.id, "INSTRUMENT_ENDORSEMENT_REVERSED", "negotiable_instrument", instrument.id, { status: "ENDORSED", endorsementMovementId: endorsement.id, counterparty: endorsement.counterparty }, { status: restoreStatus, reason, date, movementId, reversedLedgerId: ledgerRow?.id ?? null }, req.ip, req.correlationId);
+  });
+  res.json({ message: `${instrument.number} cirosu geri alındı; evrak ${restoreStatus === "GIVEN_TO_BANK" ? "bankadaki" : "portföydeki"} durumuna döndü.${ledgerRow ? ` ${endorsement.counterparty} carisine işlenen tutar ters kayıtla kapatıldı.` : ""}` });
 });
 
 app.post("/api/instruments/:id/discount", allow("ADMIN", "ACCOUNTING"), (req, res) => {

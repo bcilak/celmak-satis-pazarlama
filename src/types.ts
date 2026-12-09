@@ -133,6 +133,8 @@ export type Instrument = {
   endorsementAmount?: number;
   endorsementDate?: string;
   endorsementReference?: string;
+  /** Siparişe bağlı olmadan cari kartından girilen eski dönem evrakı (1/0). */
+  legacy?: number;
 };
 export type EDocument = {
   id: number;
