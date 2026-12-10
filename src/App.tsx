@@ -77,6 +77,7 @@ import {
 import { api, apiFile } from "./api";
 import { CheckAdvanceForm, CheckAdvanceHistory } from "./CheckAdvances";
 import { CustomerImport } from "./CustomerImport";
+import { SupplierSync } from "./SupplierSync";
 import { CustomerPicker } from "./CustomerPicker";
 import { UnbackedReport } from "./UnbackedReport";
 import { NotificationBell } from "./NotificationBell";
@@ -358,6 +359,7 @@ function App() {
             <Route path="/musteriler" element={guard("CUSTOMERS",<Customers user={session.currentUser} />)} />
             <Route path="/musteriler/yeni" element={guard("CUSTOMERS",<NewCustomer />)} />
             <Route path="/musteriler/ice-aktar" element={guard("CUSTOMERS",<CustomerImport />)} />
+            <Route path="/musteriler/satinalma-tedarikcileri" element={guard("CUSTOMERS",["ADMIN","ACCOUNTING"].includes(session.currentUser.role)?<SupplierSync />:<Empty title="Erişim yok" text="Satınalmadan tedarikçi aktarımını yönetici veya muhasebe yapabilir."/>)} />
             <Route path="/musteriler/acilis-bakiyesi" element={guard("CUSTOMERS",["ADMIN","ACCOUNTING"].includes(session.currentUser.role)?<OpeningBalanceImport />:<Empty title="Erişim yok" text="Açılış bakiyesi aktarımını yönetici veya muhasebe yapabilir."/>)} />
             <Route path="/musteriler/:id/duzenle" element={guard("CUSTOMERS",<NewCustomer key="edit" />)} />
             <Route path="/musteriler/:id" element={guard("CUSTOMERS",<CustomerDetail user={session.currentUser} />)} />
@@ -643,6 +645,12 @@ function Customers({ user }: { user: User }) {
               <NavLink className="mini-btn" to="/musteriler/acilis-bakiyesi">
                 <CircleDollarSign />
                 Açılış bakiyesi aktar
+              </NavLink>
+            )}
+            {["ADMIN", "ACCOUNTING"].includes(user.role) && (
+              <NavLink className="mini-btn" to="/musteriler/satinalma-tedarikcileri">
+                <PackageCheck />
+                Satınalmadan tedarikçileri çek
               </NavLink>
             )}
             <NavLink className="mini-btn" to="/musteriler/ice-aktar">

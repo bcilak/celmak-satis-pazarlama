@@ -12,7 +12,7 @@
     "start": "node dist-server/index.js",
     "lint": "eslint --config eslint.config.js src server vite.config.ts eslint.config.js",
     "typecheck": "tsc -b --pretty false",
-    "test": "node tests/ui-utilities.mjs && node tests/api-client.mjs && node tests/shipment-form.mjs && node tests/order-workflows.mjs --in-process && node tests/today-features.mjs && node tests/production-bootstrap.mjs && node tests/payment-migration.mjs && node tests/test-customers.mjs && node tests/delivery-review.mjs && node tests/workspace-features.mjs && node tests/order-sorting.mjs && node tests/endorsement-flex.mjs && node tests/legacy-period.mjs",
+    "test": "node tests/ui-utilities.mjs && node tests/api-client.mjs && node tests/shipment-form.mjs && node tests/order-workflows.mjs --in-process && node tests/today-features.mjs && node tests/production-bootstrap.mjs && node tests/payment-migration.mjs && node tests/test-customers.mjs && node tests/delivery-review.mjs && node tests/workspace-features.mjs && node tests/order-sorting.mjs && node tests/endorsement-flex.mjs && node tests/legacy-period.mjs && node tests/purchasing-suppliers.mjs",
     "verify": "npm run typecheck && npm run lint && npm test && npm run build",
     "backup": "node scripts/backup.mjs"
   },

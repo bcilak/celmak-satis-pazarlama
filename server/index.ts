@@ -7,6 +7,15 @@ import { normalizeSearch } from "../src/search.ts";
 import { remainingQuantity } from "./quantities.ts";
 import { makeCsv, type CsvCell } from "../src/csv.ts";
 import { accountActivity } from "./accountActivity.ts";
+import {
+  applySchema as purchasingApplySchema,
+  applySupplierPlan,
+  buildSupplierPlan,
+  fetchPurchasingSuppliers,
+  PurchasingApiError,
+  purchasingConfig,
+  summarize,
+} from "./purchasingSuppliers.ts";
 import express, {
   type Request,
   type Response,
@@ -1090,6 +1099,60 @@ app.post("/api/customers/import", allow("ADMIN", "SALES", "ACCOUNTING"), (req, r
     skipped,
     message: `${created.length} cari açıldı${skipped.length ? `, ${skipped.length} satır atlandı` : ""}.`,
   });
+});
+
+// Satınalma tedarikçilerini "Tedarikçi" etiketli cari olarak aktarma: önce önizleme, onaydan sonra uygula.
+// İstek yalnızca sunucudan gider; anahtar tarayıcıya ve yanıtlara hiç yazılmaz.
+const purchasingNotConfigured = "Satınalma bağlantısı ayarlanmamış. Sistem yöneticisinin sunucuda PURCHASING_API_URL ve PURCHASING_API_KEY ayarlarını yapması gerekir.";
+async function loadPurchasingSuppliers(res: Response) {
+  const config = purchasingConfig();
+  if (!config) {
+    res.status(503).json({ message: purchasingNotConfigured, configured: false });
+    return null;
+  }
+  try {
+    return await fetchPurchasingSuppliers(config);
+  } catch (error) {
+    if (!(error instanceof PurchasingApiError)) throw error;
+    res.status(error.status).json({ message: error.message, configured: true });
+    return null;
+  }
+}
+app.get("/api/customers/purchasing-sync/status", allow("ADMIN", "ACCOUNTING"), (_req, res) => {
+  const { links } = db.prepare("SELECT COUNT(*) links FROM customer_supplier_links").get() as { links: number };
+  res.json({ configured: Boolean(purchasingConfig()), links, message: purchasingConfig() ? undefined : purchasingNotConfigured });
+});
+app.post("/api/customers/purchasing-sync/preview", allow("ADMIN", "ACCOUNTING"), async (_req, res) => {
+  const loaded = await loadPurchasingSuppliers(res);
+  if (!loaded) return;
+  const items = buildSupplierPlan(db, loaded.suppliers);
+  res.json({ items, counts: summarize(items), total: items.length, invalid: loaded.invalid, fetchedAt: new Date().toISOString() });
+});
+app.post("/api/customers/purchasing-sync/apply", allow("ADMIN", "ACCOUNTING"), async (req, res) => {
+  const parsed = purchasingApplySchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ message: "Uygulanacak tedarikçi seçilmedi veya seçim geçersiz." });
+  // Önizlemeye güvenilmez: tedarikçiler yeniden çekilir, plan aynı kurallarla yeniden hesaplanır
+  // ve yalnızca kullanıcının onayladığı, önizlemeden bu yana değişmemiş kalemler uygulanır.
+  const loaded = await loadPurchasingSuppliers(res);
+  if (!loaded) return;
+  const result = transaction(() => {
+    const plan = buildSupplierPlan(db, loaded.suppliers);
+    const applied = applySupplierPlan(db, plan, parsed.data.items, {
+      actorId: req.user.id,
+      createCustomer: (input) => insertCustomer({ ...input, tags: ["SUPPLIER"], paymentTermDays: 30, riskLimit: 0 }, req, "PURCHASING_SYNC"),
+      audit: (action, entityId, oldValue, newValue) => audit(req.user.id, action, "customer", entityId, oldValue, newValue, req.ip, req.correlationId),
+    });
+    audit(req.user.id, "PURCHASING_SUPPLIERS_SYNCED", "purchasing_sync", "suppliers", null, {
+      requested: parsed.data.items.length,
+      created: applied.created.map((x) => ({ supplierId: x.supplierId, customerId: x.customerId, code: x.code })),
+      updated: applied.updated.map((x) => ({ supplierId: x.supplierId, customerId: x.customerId, fields: x.fields, tagAdded: x.tagAdded, linked: x.linked })),
+      skipped: applied.skipped.map((x) => ({ supplierId: x.supplierId, reason: x.reason })),
+    }, req.ip, req.correlationId);
+    return applied;
+  });
+  const parts = [`${result.created.length} cari eklendi`, `${result.updated.length} cari güncellendi`];
+  if (result.skipped.length) parts.push(`${result.skipped.length} kalem atlandı`);
+  res.status(result.created.length ? 201 : 200).json({ ...result, message: `${parts.join(", ")}.` });
 });
 
 app.get("/api/customers/:id", (req, res) => {

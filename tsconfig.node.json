@@ -9,5 +9,5 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["vite.config.ts", "eslint.config.js", "server", "src/search.ts", "src/csv.ts", "src/customerFinance.ts", "src/businessDate.ts", "src/orderSorting.ts"]
+  "include": ["vite.config.ts", "eslint.config.js", "server", "src/search.ts", "src/csv.ts", "src/customerFinance.ts", "src/businessDate.ts", "src/orderSorting.ts", "src/nameMatch.ts"]
 }
