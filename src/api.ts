@@ -1,6 +1,8 @@
+import {businessApiPath} from "./businessFilters";
 async function request(path:string, options?:RequestInit):Promise<Response> {
   const baseUrl = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
   if(!options?.method || options.method === 'GET') {
+    path=businessApiPath(path,typeof window==='undefined'?'':window.location?.search||'');
     const url=new URL(path,'http://local');
     const scope=typeof sessionStorage==='undefined' ? 'REAL' : sessionStorage.getItem('celmak-data-scope')||'REAL';
     if(scope!=='REAL'&&!url.searchParams.has('scope'))url.searchParams.set('scope',scope);

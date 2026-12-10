@@ -1,5 +1,6 @@
+import {BusinessNavLink as NavLink} from "./BusinessFilterControls";
 import { useEffect, useState } from "react";
-import { NavLink, useLocation } from "react-router-dom";
+import { useLocation } from "react-router-dom";
 import { AlarmClock, ChevronDown, ChevronUp, RefreshCw } from "lucide-react";
 import { api } from "./api";
 import { money, paymentMethodLabels, type User } from "./types";

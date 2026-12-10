@@ -1,3 +1,4 @@
+import {BusinessNavLink as NavLink} from "./BusinessFilterControls";
 import { RecordLink } from "./RecordLink";
 import { reportOrdersLink } from "./recordLinks";
 import { returnTotal } from "./returnMath";
@@ -11,7 +12,7 @@ import { useUnsavedChanges } from "./useUnsavedChanges";
 import { UnsavedChangesDialog } from "./UnsavedChangesDialog";
 import { RevisionRequests, type RevisionRequest } from "./RevisionReview";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
-import { NavLink, useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, ChartColumn, PencilLine, Pencil, Plus, Printer, StickyNote, TriangleAlert, Undo2, X } from "lucide-react";
 import { api } from "./api";
 import celmakLogo from "./assets/celmak-logo.jpg";

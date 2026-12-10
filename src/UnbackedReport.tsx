@@ -1,10 +1,11 @@
+import {BusinessNavLink as NavLink} from "./BusinessFilterControls";
 import {RecordLink} from "./RecordLink";
 import { useRemoteResource } from "./useRemoteResource";
 import { ListLoadStatus } from "./ListLoadStatus";
 import { matchesWords } from "./search";
 import { downloadCsv } from "./csv";
 import { Fragment, useState } from "react";
-import { NavLink } from "react-router-dom";
+import {useSearchParams} from "react-router-dom";
 import { ChevronRight, Search, TriangleAlert } from "lucide-react";
 import { customerTagLabels, money, paymentMethodLabels, type User } from "./types";
 
@@ -19,9 +20,12 @@ const dateText = (iso?: string | null) => (iso ? iso.slice(0, 10).split("-").rev
 
 /** Rapor ekranları arasında geçiş. */
 export function ReportTabs() {
+  const [params]=useSearchParams();
   return (
     <nav className="report-tabs" aria-label="Raporlar">
-      <NavLink end to="/raporlar">Makine siparişleri</NavLink>
+      <NavLink end className={({isActive})=>isActive&&params.get("orderKind")!=="SPARE_PART"&&params.get("market")!=="FOREIGN"?"active":""} to="/raporlar?orderKind=ALL&market=ALL">Ürün / sipariş raporu</NavLink>
+      <NavLink className={({isActive})=>isActive&&params.get("orderKind")==="SPARE_PART"?"active":""} to="/raporlar?orderKind=SPARE_PART">Yedek parça raporu</NavLink>
+      <NavLink className={({isActive})=>isActive&&params.get("market")==="FOREIGN"?"active":""} to="/raporlar?market=FOREIGN">Yurt dışı raporu</NavLink>
       <NavLink to="/raporlar/evraksiz">Evraksız alacaklar</NavLink>
       <NavLink to="/raporlar/supheli">Şüpheli alacaklar</NavLink>
     </nav>

@@ -1,7 +1,7 @@
+import {BusinessNavLink as NavLink} from "./BusinessFilterControls";
 import { parseOpeningAmount as parseAmount, isZeroOpeningBalance } from "./openingBalanceValues";
 import { businessToday } from "./businessDate";
 import { useEffect, useMemo, useState, type ChangeEvent } from "react";
-import { NavLink } from "react-router-dom";
 import { CheckCircle2, FileSpreadsheet, Search, Upload } from "lucide-react";
 import { api } from "./api";
 import { customerTagLabels, money, type Customer } from "./types";

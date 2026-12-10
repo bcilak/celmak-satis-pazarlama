@@ -1,4 +1,4 @@
-import {NavLink} from "react-router-dom";
+import {BusinessNavLink as NavLink} from "./BusinessFilterControls";
 import { businessToday as today } from "./businessDate";
 import { useRef, useState } from "react";
 import { Pencil, Undo2 } from "lucide-react";

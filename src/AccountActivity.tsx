@@ -1,8 +1,10 @@
+import {marketLabels,orderKindLabels} from "./businessFilters";
+import {BusinessNavLink as NavLink} from "./BusinessFilterControls";
 import {RecordLink} from "./RecordLink";
 import { SavedViews } from "./SavedViews";
 import { transactionTypeLabel } from "./transactionLabels";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { NavLink, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { Download, Printer, RefreshCw } from "lucide-react";
 import { api, apiFile } from "./api";
 import { CustomerPicker } from "./CustomerPicker";
@@ -11,7 +13,7 @@ import { useRemoteList } from "./useRemoteList";
 import { downloadCsv } from "./csv";
 import { money, paymentMethodLabels, statusLabels, type Customer, type User } from "./types";
 import "./accountActivity.css";
-type Row={eventId:string;date:string;kind:string;customerId:number;customerCode:string;customerName:string;description:string;eventType:string;debit:number;credit:number;runningBalance:number|null;method:string;currency:string;originalAmount:number;exchangeRate:number;saleId:number|null;saleNumber:string|null;shipmentId:number|null;shipmentNumber:string|null;instrumentId:number|null;instrumentNumber:string|null;quantity:number|null;unit:string|null;unitPrice:number|null;shipmentValue:number|null;shipmentTryValue:number|null;status:string|null;createdBy:string|null;createdByEmail:string|null};
+type Row={isForeign:number;country:string|null;orderKind:string|null;eventId:string;date:string;kind:string;customerId:number;customerCode:string;customerName:string;description:string;eventType:string;debit:number;credit:number;runningBalance:number|null;method:string;currency:string;originalAmount:number;exchangeRate:number;saleId:number|null;saleNumber:string|null;shipmentId:number|null;shipmentNumber:string|null;instrumentId:number|null;instrumentNumber:string|null;quantity:number|null;unit:string|null;unitPrice:number|null;shipmentValue:number|null;shipmentTryValue:number|null;status:string|null;createdBy:string|null;createdByEmail:string|null};
 type Report={rows:Row[];summary:{count:number;debit:number;credit:number;deliveredValue:number;deliveredCount:number;opening:number;closing:number;quantities:{unit:string;quantity:number}[]};page:number;pageSize:number};
 const dateText=(value:string)=>value.slice(0,10).split("-").reverse().join(".");
 const num=(value:number)=>new Intl.NumberFormat("tr-TR",{maximumFractionDigits:4}).format(value);
@@ -32,7 +34,7 @@ export function AccountActivity({user}:{user:User}) {
   const data=result.key===key?result.data:null;const loading=result.key!==key;
   const change=(name:string,value:string)=>{const next=new URLSearchParams(params);if(value)next.set(name,value);else next.delete(name);if(name!=="page")next.delete("page");if(name==="kind"&&value==="SHIPMENT")next.delete("method");setParams(next);};
   const search=(event:FormEvent<HTMLFormElement>)=>{event.preventDefault();change("search",String(new FormData(event.currentTarget).get("search")||"").trim());};
-  const exportPage=()=>{if(!data)return;downloadCsv("cari-hesap-sevkiyat-hareketleri-sayfa-"+data.page,["Tarih","Cari kodu","Cari","Hareket","Açıklama","Yöntem","Borç TL","Alacak TL","Cari bakiyesi TL","Sipariş","Sevkiyat","Evrak","Miktar","Birim","Birim fiyat (sipariş para birimi)","Sevk değeri","Para birimi","Sevk değeri TL","İşlemi yapan","Güncel hesap e-postası","Veri kapsamı (REAL/TEST/ALL)"],data.rows.map(row=>[dateText(row.date),row.customerCode,row.customerName,kindLabels[row.kind],row.description,(row.method==="REFUND"?"İade / para çıkışı":paymentMethodLabels[row.method]||row.method),row.debit,row.credit,row.runningBalance,row.saleNumber,row.shipmentNumber,row.instrumentNumber,row.quantity,row.unit,row.unitPrice,row.shipmentValue,row.currency,row.shipmentTryValue,row.createdBy,row.createdByEmail,params.get("scope")||sessionStorage.getItem("celmak-data-scope")||"REAL"]));};
+  const exportPage=()=>{if(!data)return;downloadCsv("cari-hesap-sevkiyat-hareketleri-sayfa-"+data.page,["Tarih","Cari kodu","Cari","Hareket","Açıklama","Yöntem","Borç TL","Alacak TL","Cari bakiyesi TL","Sipariş","Sevkiyat","Evrak","Miktar","Birim","Birim fiyat (sipariş para birimi)","Sevk değeri","Para birimi","Sevk değeri TL","İşlemi yapan","Güncel hesap e-postası","Ülke","Bölge","Sipariş türü","Veri kapsamı (REAL/TEST/ALL)"],data.rows.map(row=>[dateText(row.date),row.customerCode,row.customerName,kindLabels[row.kind],row.description,(row.method==="REFUND"?"İade / para çıkışı":paymentMethodLabels[row.method]||row.method),row.debit,row.credit,row.runningBalance,row.saleNumber,row.shipmentNumber,row.instrumentNumber,row.quantity,row.unit,row.unitPrice,row.shipmentValue,row.currency,row.shipmentTryValue,row.createdBy,row.createdByEmail,row.country,row.isForeign?"Yurt dışı":"Yurt içi",row.orderKind?orderKindLabels[row.orderKind]:"Siparişe bağlı değil",params.get("scope")||sessionStorage.getItem("celmak-data-scope")||"REAL"]));};
   const exportAll=async()=>{
     if(exportLock.current)return;
     exportLock.current=true;setExporting(true);setExportError("");
@@ -46,6 +48,7 @@ export function AccountActivity({user}:{user:User}) {
   return <>
     <header className="page-head"><div><span className="eyebrow">CARİ EKSTRE</span><h1>Cari hesap ve sevkiyat hareketleri</h1><p>Ödeme, borç, alacak ve sevk edilen ürünleri tarih sırasıyla inceleyin.</p></div><div className="head-actions no-print"><button type="button" className="mini-btn" onClick={()=>setRevision(x=>x+1)}><RefreshCw/>Yenile</button><button type="button" className="primary-btn" disabled={!data?.rows.length||exporting} onClick={exportAll}><Download/>{exporting?"Dosya hazırlanıyor…":"Filtredeki tüm hareketleri CSV indir"}</button><button type="button" className="mini-btn" disabled={!data?.rows.length} onClick={exportPage}><Download/>Bu sayfayı CSV indir</button><button type="button" className="mini-btn" disabled={!data} onClick={()=>window.print()}><Printer/>Bu sayfayı yazdır</button></div></header>
     <SavedViews userId={user.id}/>
+    <p className="info-note">{marketLabels[params.get("market")||"ALL"]} · {orderKindLabels[params.get("orderKind")||"ALL"]}. Cari bakiyesi, seçilen carilerin tüm ürün türlerindeki genel bakiyesidir. Tür filtresi seçiliyken siparişe bağlanmamış avans ve devir hareketleri hareket toplamlarına dahil edilmez.</p>
     {exportError&&<p className="error-box no-print" role="alert">{exportError}</p>}
     <p className="info-note">Veri kapsamı: {(params.get("scope")||sessionStorage.getItem("celmak-data-scope")||"REAL")==="REAL"?"Gerçek cariler":(params.get("scope")||sessionStorage.getItem("celmak-data-scope"))==="TEST"?"Test carileri":"Tüm cariler (test dahil)"}</p>
     <section className="panel activity-filters no-print">

@@ -1,5 +1,5 @@
+import {BusinessNavLink as NavLink} from "./BusinessFilterControls";
 import { useEffect, useState, type FormEvent } from "react";
-import { NavLink } from "react-router-dom";
 import { api } from "./api";
 import { statusLabels } from "./types";
 import { MoneyInput } from "./OrderTools";

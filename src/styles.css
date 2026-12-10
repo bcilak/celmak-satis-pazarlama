@@ -626,3 +626,14 @@ button.metric { width: 100%; }
 .split-payment-plan .currency-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;align-items:end;margin:14px 0;padding-bottom:14px;border-bottom:1px solid var(--line)}
 .split-payment-plan .currency-row .field{margin:0;min-width:0}.split-payment-plan .currency-row input{min-width:0;width:100%}
 @media(max-width:760px){.payment-jump-nav{top:0}.payment-jump-nav .mini-btn{flex:1 1 140px}.split-payment-plan .currency-row{grid-template-columns:minmax(0,1fr)}.split-payment-plan summary{flex-wrap:wrap}.split-payment-plan .payment-type-plan{scroll-margin-top:220px}}
+.spare-catalog .product-picker button{align-items:start;min-width:0;text-align:left}
+.spare-catalog .product-picker button>span{min-width:0;overflow-wrap:anywhere}
+.spare-catalog .product-picker button>strong{flex-shrink:0;white-space:normal;max-width:110px}
+.spare-catalog .product-picker small,.part-reference-prices small{display:block;line-height:1.5;white-space:normal;margin-top:5px}
+.spare-catalog .catalog-warning{color:#9b4a00}
+.part-reference-prices{max-width:540px;overflow-wrap:anywhere}
+.part-reference-prices summary{cursor:pointer;font-size:12px;margin-top:6px}
+
+.business-filters{display:flex;align-items:end;gap:16px;flex-wrap:wrap;padding:16px;margin-bottom:20px}.business-filters .field{margin:0;min-width:180px}.business-filters small{color:var(--muted);flex:1;min-width:220px}
+
+.report-unit-totals{padding:18px;margin:16px 0}.report-unit-totals p{margin:8px 0 0}

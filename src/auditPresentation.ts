@@ -10,7 +10,7 @@ export const auditActionLabels:Record<string,string>={
  SHIPMENT_CREATED:'Sevkiyat oluşturuldu',SHIPMENT_STATUS_CHANGED:'Sevkiyat durumu değiştirildi',
  INSTRUMENT_RECEIVED:'Çek / senet teslim alındı',INSTRUMENT_DETAILS_UPDATED:'Çek / senet bilgileri güncellendi',INSTRUMENT_STATUS_CHANGED:'Çek / senet durumu değiştirildi',
  INSTRUMENT_ENDORSED:'Çek / senet ciro edildi',INSTRUMENT_DISCOUNTED:'Çek / senet iskonto edildi',CHECK_ADVANCE_CREATED:'Çek / senet avansı kaydedildi',
- PART_CREATED:'Yedek parça oluşturuldu',CUSTOM_PRODUCT_CREATED:'Özel ürün oluşturuldu',EXCHANGE_DIFFERENCE_CALCULATED:'Kur farkı hesaplandı',
+ PART_DEMO_REMOVED:'Örnek yedek parça katalogdan kaldırıldı',PART_CATALOG_UPDATED:'Parça katalog referansı güncellendi',PART_CREATED:'Yedek parça oluşturuldu',CUSTOM_PRODUCT_CREATED:'Özel ürün oluşturuldu',EXCHANGE_DIFFERENCE_CALCULATED:'Kur farkı hesaplandı',
  E_DOCUMENT_QUEUED:'e-Belge işleme alındı',RECONCILIATION_CREATED:'Mutabakat kaydedildi',CONFIGURATION_CHANGED:'Sistem ayarları değiştirildi',
  LOGIN_SUCCESS:'Oturum açıldı',PASSWORD_CHANGED:'Parola değiştirildi',USER_CREATED:'Kullanıcı oluşturuldu',USER_UPDATED:'Kullanıcı bilgileri güncellendi',
  USER_PASSWORD_RESET:'Geçici parola verildi',USER_PERMISSIONS_UPDATED:'Kullanıcı yetkileri güncellendi',TWO_FACTOR_ENABLED:'İki aşamalı doğrulama açıldı',PASSKEY_REGISTERED:'Geçiş anahtarı kaydedildi'

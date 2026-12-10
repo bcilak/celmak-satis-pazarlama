@@ -4,6 +4,9 @@ export type User = { id: number; name: string; role: Role; email: string; permis
 export type Customer = {
   active?: number;
   isTest?: number;
+  isForeign?: number;
+  customerKind?: "PERSON" | "COMPANY";
+  country?: string | null;
   id: number;
   code: string;
   name: string;
@@ -35,6 +38,9 @@ export const customerTagLabels: Record<string, string> = {
 export const isBuyer = (tags?: string | null) =>
   (tags || "CUSTOMER").split(",").some((tag) => tag === "CUSTOMER" || tag === "DEALER");
 export type Product = {
+  catalogModels?: string | null;
+  catalogReferences?: string | null;
+  catalogSource?: string | null;
   partCategory: string;
   inventorySource?: string;
   externalId?: string;
@@ -55,6 +61,8 @@ export type Product = {
   isCustom?: number;
 };
 export type Sale = {
+  isForeign?: number;
+  country?: string | null;
   customerId?: number;
   orderKind: string;
   id: number;

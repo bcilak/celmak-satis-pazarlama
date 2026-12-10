@@ -1,4 +1,6 @@
-import { NavLink, useParams } from "react-router-dom";
+import {BusinessNavLink as NavLink} from "./BusinessFilterControls";
+import {PartReferencePrices} from "./SpareCatalogPicker";
+import { useParams } from "react-router-dom";
 import { useRemoteResource } from "./useRemoteResource";
 import { ListLoadStatus } from "./ListLoadStatus";
 import { money, type Product } from "./types";
@@ -17,7 +19,7 @@ export function ProductDetail() {
           <span className="eyebrow">ÜRÜN KARTI · {data.code}</span>
           <h1>{data.name}</h1>
           <p>
-            {[data.manufacturerModel, data.productGroup, data.productSubgroup]
+            {[data.manufacturerModel, data.productGroup, data.productSubgroup,data.catalogModels]
               .filter(Boolean)
               .join(" · ")}
           </p>
@@ -33,8 +35,8 @@ export function ProductDetail() {
             <dd>{data.unit}</dd>
           </div>
           <div>
-            <dt>Katalog birim fiyatı (KDV hariç)</dt>
-            <dd>{money(data.unitPrice)}</dd>
+            <dt>{data.partCategory==="MACHINE"?"Katalog birim fiyatı (KDV hariç)":"Katalog fiyatları · bilgi amaçlı"}</dt>
+            <dd>{data.partCategory==="MACHINE"?money(data.unitPrice):<PartReferencePrices product={data}/>}</dd>
           </div>
           <div>
             <dt>KDV</dt>

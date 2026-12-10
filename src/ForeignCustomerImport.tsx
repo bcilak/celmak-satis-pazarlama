@@ -1,0 +1,26 @@
+import { useState } from 'react';
+import { api } from './api';
+import { foreignCustomers } from './foreignCustomers';
+
+export function ForeignCustomerImport({onImported}:{onImported:()=>void}) {
+  const [busy,setBusy]=useState(false);
+  const [message,setMessage]=useState('');
+  const [error,setError]=useState('');
+  const [skipped,setSkipped]=useState<{name:string;reason:string}[]>([]);
+  async function run(){
+    setBusy(true);setError('');setMessage('');setSkipped([]);
+    try {
+      const result=await api<{message:string;skipped:{name:string;reason:string}[]}>('/customers/foreign-catalog/import',{method:'POST'});
+      setMessage(result.message);setSkipped(result.skipped);onImported();
+    } catch(e){setError((e as Error).message);} finally{setBusy(false);}
+  }
+  return <section className="panel pad">
+    <details><summary>Paylaşılan yurt dışı cari listesi · {foreignCustomers.length} firma</summary>
+      <p className="info-note">Firmaları sıfır bakiyeyle ekler; eşleşen carilerin bakiyesini, geçmişini ve aktif/pasif durumunu korur. Tekrar çalıştırmak aynı firmaları yeniden oluşturmaz.</p>
+      <ul>{foreignCustomers.map(c=><li key={c.key}>{c.name} — {c.country||'Ülke belirtilmedi'}</li>)}</ul>
+      <button type="button" className="mini-btn" disabled={busy} onClick={run}>{busy?'Aktarılıyor…':'Listedeki carileri ekle / eşleştir'}</button>
+    </details>
+    {message&&<p role="status">{message}</p>}{error&&<p className="error-box" role="alert">{error}</p>}
+    {skipped.length>0&&<ul>{skipped.map(c=><li key={c.name}>{c.name}: {c.reason}</li>)}</ul>}
+  </section>;
+}

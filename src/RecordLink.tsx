@@ -1,5 +1,5 @@
+import {BusinessNavLink as NavLink} from "./BusinessFilterControls";
 import { createContext, useContext, type ReactNode } from "react";
-import { NavLink } from "react-router-dom";
 import { recordLink } from "./recordLinks";
 import type { User } from "./types";
 

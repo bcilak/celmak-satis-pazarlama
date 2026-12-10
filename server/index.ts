@@ -1,3 +1,6 @@
+import {marketScope,orderScope} from "./businessScope.ts";
+import { registerPartsCatalog } from "./partsCatalog.ts";
+import { importForeignCustomers } from "./foreignCustomerImport.ts";
 import { buyerCustomerSql } from "./customerRoles.ts";
 import { duplicateCheck } from "./checkIdentity.ts";
 import { parseTcmbRates, latestExchangeRates } from "./exchangeRates.ts";
@@ -876,10 +879,15 @@ app.use("/api",(req,res,next)=>{const permission=moduleForPath(req.path);const s
 
 // Always compute due alerts from the current unpaid ledger plan, in Istanbul time.
 function customerScope(req: Request, alias = "c") {
-  return req.query.scope === "ALL" ? "1=1" : `${alias}.is_test=${req.query.scope === "TEST" ? 1 : 0}`;
+  return `(${req.query.scope === "ALL" ? "1=1" : `${alias}.is_test=${req.query.scope === "TEST" ? 1 : 0}`}) AND (${marketScope(req,alias)})`;
 }
 
+app.use('/api',(req,res,next)=>{
+ if(req.method==='GET'&&((req.query.market&&!['ALL','DOMESTIC','FOREIGN'].includes(String(req.query.market)))||(req.query.orderKind&&!['ALL','MACHINE','SPARE_PART'].includes(String(req.query.orderKind)))))return res.status(400).json({message:'Bölge veya sipariş türü filtresi geçersiz.'});
+ next();
+});
 registerWorkspace(app,db,customerScope);
+registerPartsCatalog(app,allow);
 
 app.put("/api/customers/:id/test-status", allow("ADMIN", "SALES", "ACCOUNTING"), (req,res)=>{
   const parsed=z.object({isTest:z.boolean()}).safeParse(req.body);
@@ -925,20 +933,50 @@ app.get("/api/dashboard", (req, res) => {
     .prepare(
       `SELECT
     (SELECT ROUND(COALESCE(SUM(balance),0),2) FROM customers c WHERE c.active=1 AND c.balance>0.009 AND ${buyerCustomerSql()} AND ${customerScope(req)}) receivables,
-    (SELECT COUNT(*) FROM approvals a JOIN sales s ON a.entity_type='SALE' AND s.id=a.entity_id JOIN customers c ON c.id=s.customer_id WHERE a.status='PENDING' AND a.assigned_to=? AND ${customerScope(req)}) pendingApprovals,
-    (SELECT COUNT(*) FROM sales s JOIN customers c ON c.id=s.customer_id WHERE s.status='PENDING_APPROVAL' AND ${customerScope(req)}) pendingSales,
-    (SELECT ROUND(COALESCE(SUM(ROUND(grand_total*exchange_rate,2)),0),2) FROM sales s JOIN customers c ON c.id=s.customer_id WHERE s.status IN ('APPROVED','COMPLETED') AND ${customerScope(req)}) approvedSales`,
+    (SELECT COUNT(*) FROM approvals a JOIN sales s ON a.entity_type='SALE' AND s.id=a.entity_id JOIN customers c ON c.id=s.customer_id WHERE a.status='PENDING' AND a.assigned_to=? AND ${customerScope(req)} AND ${orderScope(req)}) pendingApprovals,
+    (SELECT COUNT(*) FROM sales s JOIN customers c ON c.id=s.customer_id WHERE s.status='PENDING_APPROVAL' AND ${customerScope(req)} AND ${orderScope(req)}) pendingSales,
+    (SELECT ROUND(COALESCE(SUM(ROUND(grand_total*exchange_rate,2)),0),2) FROM sales s JOIN customers c ON c.id=s.customer_id WHERE s.status IN ('APPROVED','COMPLETED') AND ${customerScope(req)} AND ${orderScope(req)}) approvedSales`,
     )
     .get(req.user.id);
   const recent = db
     .prepare(
       `SELECT s.id, s.number, s.status, s.grand_total grandTotal, s.currency, s.exchange_rate exchangeRate, s.order_kind orderKind, s.created_at createdAt, COALESCE(s.order_date,date(s.created_at)) orderDate,
-    c.id customerId,c.name customerName, u.name createdBy FROM sales s JOIN customers c ON c.id=s.customer_id JOIN users u ON u.id=s.created_by
-    WHERE ${customerScope(req)} ORDER BY ${orderSortSql(req.query.sort)} LIMIT 6`,
+    c.id customerId,c.name customerName, u.name createdBy,c.is_foreign isForeign,c.country FROM sales s JOIN customers c ON c.id=s.customer_id JOIN users u ON u.id=s.created_by
+    WHERE ${customerScope(req)} AND ${orderScope(req)} ORDER BY ${orderSortSql(req.query.sort)} LIMIT 6`,
     )
     .all();
   const notifications = notificationFeed(req.user.id,6,req.user.permissions);
   res.json({ totals, recent, notifications });
+});
+
+
+app.post("/api/customers/foreign-catalog/import", allow("ADMIN"), (req,res)=>{
+  const result=transaction(()=>importForeignCustomers(db,
+    entry=>insertCustomer(customerSchema.parse({name:entry.name,isForeign:true,country:entry.country,tags:[entry.isDealer?"DEALER":"CUSTOMER"]}),req,"FOREIGN_CATALOG").id,
+    (customer,entry)=>{
+      const country=entry.country || (customer.country === "Türkiye" ? null : customer.country);
+      db.prepare('UPDATE customers SET is_foreign=1,country=? WHERE id=?').run(country,customer.id);
+      audit(req.user.id,"CUSTOMER_UPDATED","customer",customer.id,customer,{isForeign:true,country,source:"FOREIGN_CATALOG"},req.ip,req.correlationId);
+    }));
+  res.json(result);
+});
+
+
+// Person buyers use the same customer ledger and payment workflows as companies.
+app.post("/api/sales/person-buyer",allow("ADMIN","SALES"),(req,res)=>{
+ const parsed=z.object({name:z.string().trim().min(2).max(180),phone:z.string().trim().max(30).default(""),address:z.string().trim().max(300).default(""),isTest:z.boolean().default(false)}).safeParse(req.body);
+ if(!parsed.success)return res.status(400).json({message:"Ad soyad en az 2 karakter olmalı; telefon ve adresi kontrol edin."});
+ const p=parsed.data;
+ const result=transaction(()=>{
+   const matches=db.prepare("SELECT id,name,phone,active,is_test isTest FROM customers WHERE customer_kind='PERSON'").all().filter(c=>normalizeSearch(String(c.name))===normalizeSearch(p.name)&&String(c.phone||"").replace(/[^+0-9]/g,"")===p.phone.replace(/[^+0-9]/g,""));
+   if(matches.length)return {matches};
+   const created=insertCustomer(customerSchema.parse({name:p.name,phone:p.phone,address:p.address,tags:["CUSTOMER"]}),req,"PERSON_BUYER");
+   db.prepare("UPDATE customers SET customer_kind='PERSON',is_test=? WHERE id=?").run(p.isTest?1:0,created.id);
+   audit(req.user.id,"CUSTOMER_UPDATED","customer",created.id,null,{customerKind:"PERSON",isTest:p.isTest},req.ip,req.correlationId);
+   return {id:created.id};
+ });
+ if('matches' in result)return res.status(409).json({message:"Bu ad ve telefonla kayıtlı bir şahıs alıcı var. Mevcut alıcıyı seçin; pasif kayıtsa cari detayını kontrol edin.",matches:result.matches});
+ res.status(201).json(result);
 });
 
 app.get("/api/customers", (req, res) => {
@@ -946,7 +984,7 @@ app.get("/api/customers", (req, res) => {
     db
       .prepare(
         `SELECT id, code, name, tax_number taxNumber, phone, email, city,
-    payment_term_days paymentTermDays, risk_limit riskLimit, balance, active, is_test isTest, code_source codeSource,
+    payment_term_days paymentTermDays, risk_limit riskLimit, balance, active, is_test isTest,is_foreign isForeign,country,customer_kind customerKind, code_source codeSource,
     external_system externalSystem, external_id externalId, note, district, address,
     EXISTS(SELECT 1 FROM account_transactions at WHERE at.customer_id=customers.id AND at.transaction_type='OPENING_BALANCE') hasOpeningBalance,
     (SELECT GROUP_CONCAT(tag) FROM customer_tags ct WHERE ct.customer_id=customers.id) tags FROM customers WHERE ${req.query.status === "INACTIVE" ? "active=0" : req.query.status === "ACTIVE" ? "active=1" : req.query.includeInactive === "true" ? "1=1" : "active=1"} AND ${customerScope(req,"customers")} ORDER BY name`,
@@ -958,7 +996,9 @@ app.get("/api/customers", (req, res) => {
 const customerSchema = z.object({
   name: z.string().trim().min(2).max(180),
   code: z.string().trim().min(2).max(40).optional(),
-  taxNumber: z.string().trim().max(11).optional(),
+  taxNumber: z.string().trim().max(40).optional(),
+  isForeign: z.boolean().optional(),
+  country: z.string().trim().max(80).optional(),
   taxOffice: z.string().trim().max(80).optional(),
   phone: z.string().trim().max(30).optional(),
   email: z.string().email().optional().or(z.literal("")),
@@ -980,8 +1020,8 @@ function insertCustomer(input: CustomerInput, req: Request, source = "FORM") {
   const temporary = `TMP-${randomUUID()}`;
   const inserted = db
     .prepare(
-      `INSERT INTO customers (code,name,tax_number,phone,email,city,district,address,payment_term_days,risk_limit,code_source,external_system,external_id,note,tax_office)
-  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      `INSERT INTO customers (code,name,tax_number,phone,email,city,district,address,payment_term_days,risk_limit,code_source,external_system,external_id,note,tax_office,is_foreign,country)
+  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     )
     .run(
       input.code || temporary,
@@ -999,6 +1039,8 @@ function insertCustomer(input: CustomerInput, req: Request, source = "FORM") {
       input.externalId || null,
       input.note || null,
       input.taxOffice || null,
+      input.isForeign ? 1 : 0,
+      input.isForeign ? input.country || null : "Türkiye",
     );
   const id = Number(inserted.lastInsertRowid);
   const code = input.codeSource === "AUTO" ? `MUS-${String(id).padStart(6, "0")}` : input.code!;
@@ -1019,6 +1061,7 @@ app.post(
         .status(400)
         .json({ message: "Müşteri bilgileri eksik veya geçersiz." });
     const input = parsed.data;
+    if (!input.isForeign && (input.taxNumber?.length || 0) > 11) return res.status(400).json({message:"Yurt içi vergi numarası en fazla 11 karakter olabilir."});
     if (input.codeSource !== "AUTO" && !input.code)
       return res
         .status(400)
@@ -1102,7 +1145,7 @@ app.get("/api/customers/:id", (req, res) => {
   const customer = db
     .prepare(
       `SELECT id,code,name,tax_number taxNumber,phone,email,city,payment_term_days paymentTermDays,
-    risk_limit riskLimit,balance,active,is_test isTest,code_source codeSource,external_system externalSystem,external_id externalId,created_at createdAt,note,district,address,tax_office taxOffice,
+    risk_limit riskLimit,balance,active,is_test isTest,is_foreign isForeign,country,customer_kind customerKind,code_source codeSource,external_system externalSystem,external_id externalId,created_at createdAt,note,district,address,tax_office taxOffice,
     (SELECT GROUP_CONCAT(tag) FROM customer_tags ct WHERE ct.customer_id=customers.id) tags
     FROM customers WHERE id=?`,
     )
@@ -1255,11 +1298,15 @@ app.put("/api/customers/:id", allow("ADMIN", "SALES", "ACCOUNTING"), (req, res) 
   const parsed = customerUpdateSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ message: "Cari bilgileri eksik veya geçersiz." });
   const id = Number(req.params.id);
-  const previous = db.prepare(`SELECT name,tax_number taxNumber,tax_office taxOffice,phone,email,city,district,address,payment_term_days paymentTermDays,risk_limit riskLimit,note,
+  const previous = db.prepare(`SELECT name,tax_number taxNumber,tax_office taxOffice,phone,email,city,district,address,payment_term_days paymentTermDays,risk_limit riskLimit,note,is_foreign isForeign,country,
     (SELECT GROUP_CONCAT(tag) FROM customer_tags ct WHERE ct.customer_id=customers.id) tags FROM customers WHERE id=? AND active=1`).get(id);
   if (!previous) return res.status(404).json({ message: "Cari bulunamadı." });
   const input = parsed.data;
+  const isForeign = input.isForeign ?? !!previous.isForeign;
+  const country = isForeign ? (input.country ?? (previous.isForeign ? previous.country : null)) : "Türkiye";
+  if (!isForeign && (input.taxNumber?.length || 0) > 11) return res.status(400).json({message:"Yurt içi vergi numarası en fazla 11 karakter olabilir."});
   transaction(() => {
+    db.prepare('UPDATE customers SET is_foreign=?,country=? WHERE id=?').run(isForeign?1:0,country||null,id);
     db.prepare(`UPDATE customers SET name=?,tax_number=?,tax_office=?,phone=?,email=?,city=?,district=?,address=?,payment_term_days=?,risk_limit=?,note=? WHERE id=?`)
       .run(input.name, input.taxNumber || null, input.taxOffice || null, input.phone || null, input.email || null, input.city || null, input.district || null, input.address || null, input.paymentTermDays, input.riskLimit, input.note || null, id);
     db.prepare("DELETE FROM customer_tags WHERE customer_id=?").run(id);
@@ -1308,15 +1355,15 @@ app.put("/api/customers/:id/note", allow("ADMIN", "SALES", "ACCOUNTING"), (req, 
 app.get("/api/account-activity", allow("ADMIN","SALES","ACCOUNTING","AUDITOR"), (req,res)=>{
   if(req.user.role!=="ADMIN"&&!req.user.permissions?.includes("CUSTOMERS"))return res.status(403).json({message:"Cari hareketlerini görüntüleme yetkiniz bulunmuyor."});
   const isoDate=z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value=>{const date=new Date(value+"T12:00:00Z");return !Number.isNaN(date.getTime())&&date.toISOString().slice(0,10)===value;});
-  const parsed=z.object({scope:z.enum(["REAL","TEST","ALL"]).default("REAL"),customerId:z.coerce.number().int().positive().optional(),from:isoDate.optional(),to:isoDate.optional(),kind:z.enum(["ALL","ACCOUNT","SHIPMENT","INSTRUMENT"]).optional(),method:z.enum(["ALL","CASH","CREDIT_CARD","BANK_TRANSFER","CHECK","PROMISSORY_NOTE","REFUND"]).optional(),search:z.string().max(100).optional(),format:z.enum(["CSV"]).optional(),page:z.coerce.number().int().min(1).max(1000000).default(1)}).safeParse(req.query);
+  const parsed=z.object({scope:z.enum(["REAL","TEST","ALL"]).default("REAL"),market:z.enum(["ALL","DOMESTIC","FOREIGN"]).default("ALL"),orderKind:z.enum(["ALL","MACHINE","SPARE_PART"]).default("ALL"),customerId:z.coerce.number().int().positive().optional(),from:isoDate.optional(),to:isoDate.optional(),kind:z.enum(["ALL","ACCOUNT","SHIPMENT","INSTRUMENT"]).optional(),method:z.enum(["ALL","CASH","CREDIT_CARD","BANK_TRANSFER","CHECK","PROMISSORY_NOTE","REFUND"]).optional(),search:z.string().max(100).optional(),format:z.enum(["CSV"]).optional(),page:z.coerce.number().int().min(1).max(1000000).default(1)}).safeParse(req.query);
   if(!parsed.success)return res.status(400).json({message:"Hareket filtreleri geçersiz."});
   if(parsed.data.from&&parsed.data.to&&parsed.data.from>parsed.data.to)return res.status(400).json({message:"Başlangıç tarihi bitiş tarihinden sonra olamaz."});
   if(parsed.data.customerId&&!db.prepare("SELECT id FROM customers WHERE id=?").get(parsed.data.customerId))return res.status(404).json({message:"Cari bulunamadı."});
   const report=accountActivity(db,parsed.data,parsed.data.format==="CSV");
   if(parsed.data.format==="CSV"){
-    const fields=["date","customerCode","customerName","kind","description","method","debit","credit","runningBalance","saleNumber","shipmentNumber","instrumentNumber","quantity","unit","unitPrice","shipmentValue","currency","shipmentTryValue","status","createdBy","createdByEmail"];
+    const fields=["date","customerCode","customerName","kind","description","method","debit","credit","runningBalance","saleNumber","shipmentNumber","instrumentNumber","quantity","unit","unitPrice","shipmentValue","currency","shipmentTryValue","status","createdBy","createdByEmail","country","isForeign","orderKind"];
     const cell=(value:unknown):CsvCell=>value==null?null:typeof value==="number"||typeof value==="string"?value:String(value);
-    const csv=makeCsv(["Tarih","Cari kodu","Cari","Hareket türü","Açıklama","Ödeme yöntemi","Borç TL","Alacak TL","Cari bakiyesi TL","Sipariş","Sevkiyat","Evrak","Miktar","Birim","Sipariş birim fiyatı","Sevk değeri","Para birimi","Sevk değeri TL","Durum","İşlemi yapan","Güncel hesap e-postası","Veri kapsamı (REAL/TEST/ALL)"],report.rows.map(row=>[...fields.map(field=>cell(row[field])),parsed.data.scope]));
+    const csv=makeCsv(["Tarih","Cari kodu","Cari","Hareket türü","Açıklama","Ödeme yöntemi","Borç TL","Alacak TL","Cari bakiyesi TL","Sipariş","Sevkiyat","Evrak","Miktar","Birim","Sipariş birim fiyatı","Sevk değeri","Para birimi","Sevk değeri TL","Durum","İşlemi yapan","Güncel hesap e-postası","Ülke","Bölge","Sipariş türü","Veri kapsamı (REAL/TEST/ALL)"],report.rows.map(row=>[...fields.map(field=>field==="isForeign"?(row.isForeign?"Yurt dışı":"Yurt içi"):field==="orderKind"?(row.orderKind==="MACHINE"?"Ana mamul":row.orderKind==="SPARE_PART"?"Yedek parça":"Siparişe bağlı değil"):cell(row[field])),parsed.data.scope]));
     res.setHeader("Content-Disposition",'attachment; filename="cari-hesap-sevkiyat-hareketleri.csv"');
     return res.type("text/csv; charset=utf-8").send(csv);
   }
@@ -1711,7 +1758,9 @@ app.get("/api/products", (_req, res) => {
         `SELECT id, code, name, unit, unit_price unitPrice, minimum_price minimumPrice,
     vat_rate vatRate, stock_quantity stockQuantity, part_category partCategory, inventory_source inventorySource,
     external_id externalId, product_group productGroup, product_subgroup productSubgroup, manufacturer_model manufacturerModel,
-    manual_price manualPrice, stock_tracking stockTracking
+    manual_price manualPrice, stock_tracking stockTracking,
+    (SELECT GROUP_CONCAT(DISTINCT e.model) FROM part_catalog_entries e WHERE e.product_id=products.id) catalogModels,
+    (SELECT json_group_array(json_object('dealer',e.dealer_price,'retail',e.retail_price,'source',e.source,'page',e.page,'warning',e.warning)) FROM part_catalog_entries e WHERE e.product_id=products.id) catalogReferences
     FROM products WHERE active=1 AND is_custom=0 ORDER BY CASE WHEN product_group IS NULL THEN 1 ELSE 0 END, product_group, name`,
       )
       .all(),
@@ -1870,26 +1919,28 @@ const saleSchema = z.object({
 });
 
 app.get("/api/products/:id/detail",(req,res)=>{
- const product=db.prepare('SELECT id,code,name,unit,unit_price unitPrice,minimum_price minimumPrice,vat_rate vatRate,stock_quantity stockQuantity,part_category partCategory,product_group productGroup,product_subgroup productSubgroup,manufacturer_model manufacturerModel,stock_tracking stockTracking FROM products WHERE id=?').get(Number(req.params.id));
+ const product=db.prepare('SELECT id,code,name,unit,unit_price unitPrice,minimum_price minimumPrice,vat_rate vatRate,stock_quantity stockQuantity,part_category partCategory,product_group productGroup,product_subgroup productSubgroup,manufacturer_model manufacturerModel,stock_tracking stockTracking,manual_price manualPrice,catalog_source catalogSource FROM products WHERE id=?').get(Number(req.params.id));
  if(!product)return res.status(404).json({message:"Ürün bulunamadı."});
+ product.catalogReferences=JSON.stringify(db.prepare('SELECT dealer_price dealer,retail_price retail,source,page,warning FROM part_catalog_entries WHERE product_id=? ORDER BY id').all(Number(req.params.id)));
+ product.catalogModels=String(db.prepare('SELECT GROUP_CONCAT(DISTINCT model) models FROM part_catalog_entries WHERE product_id=?').get(Number(req.params.id))?.models||'');
  res.json(product);
 });
 
 app.get("/api/sales", (req, res) => {
-  const filters=z.object({customerId:z.coerce.number().int().positive().optional(),productId:z.coerce.number().int().positive().optional(),productGroup:z.string().min(1).max(160).optional(),orderKind:z.enum(['MACHINE','SPARE_PART']).optional()}).safeParse(req.query);
+  const filters=z.object({customerId:z.coerce.number().int().positive().optional(),productId:z.coerce.number().int().positive().optional(),productGroup:z.string().min(1).max(160).optional(),orderKind:z.enum(['ALL','MACHINE','SPARE_PART']).optional()}).safeParse(req.query);
   if(!filters.success)return res.status(400).json({message:'Sipariş kayıt filtreleri geçersiz.'});
   const conditions:string[]=[];const values:(number|string)[]=[];
   if(filters.data.customerId){conditions.push('s.customer_id=?');values.push(filters.data.customerId);}
   if(filters.data.productId){conditions.push('EXISTS(SELECT 1 FROM sale_items line WHERE line.sale_id=s.id AND line.product_id=?)');values.push(filters.data.productId);}
   if(filters.data.productGroup){conditions.push("EXISTS(SELECT 1 FROM sale_items line JOIN products p ON p.id=line.product_id WHERE line.sale_id=s.id AND COALESCE(NULLIF(p.product_group,''),'Diğer')=?)");values.push(filters.data.productGroup);}
-  if(filters.data.orderKind){conditions.push('s.order_kind=?');values.push(filters.data.orderKind);}
+  if(filters.data.orderKind&&filters.data.orderKind!=="ALL"){conditions.push('s.order_kind=?');values.push(filters.data.orderKind);}
 
   const sales = db
     .prepare(
       `SELECT s.id, s.number, s.status, s.payment_method paymentMethod,
     s.grand_total grandTotal, s.currency, s.exchange_rate exchangeRate, s.instrument_type instrumentType,
     s.instrument_count instrumentCount, s.created_at createdAt, COALESCE(s.order_date,date(s.created_at)) orderDate, s.order_kind orderKind, c.id customerId,c.name customerName, c.code customerCode,
-    u.name createdBy FROM sales s JOIN customers c ON c.id=s.customer_id JOIN users u ON u.id=s.created_by WHERE ${customerScope(req)} ${conditions.length?"AND "+conditions.join(" AND "):""} ORDER BY ${orderSortSql(req.query.sort)}`,
+    u.name createdBy,c.is_foreign isForeign,c.country FROM sales s JOIN customers c ON c.id=s.customer_id JOIN users u ON u.id=s.created_by WHERE ${customerScope(req)} AND ${orderScope(req)} ${conditions.length?"AND "+conditions.join(" AND "):""} ORDER BY ${orderSortSql(req.query.sort)}`,
     )
     .all(...values);
   res.json(sales);
@@ -2220,23 +2271,23 @@ app.get("/api/reports/unbacked", (req, res) => {
 });
 
 // Informational doubtful receivables are intentionally isolated from financial postings.
-const doubtfulSchema=z.object({customerName:z.string().trim().min(1).max(250),amount:z.number().finite().min(0).max(999999999999),note:z.string().trim().max(1000).default("")});
-app.get("/api/reports/doubtful",(_req,res)=>{
-  const rows=db.prepare("SELECT id,customer_name customerName,amount_cents amountCents,note,updated_at updatedAt FROM doubtful_receivables ORDER BY id").all() as {id:number;customerName:string;amountCents:number;note:string;updatedAt:string}[];
+const doubtfulSchema=z.object({customerName:z.string().trim().min(1).max(250),amount:z.number().finite().min(0).max(999999999999),note:z.string().trim().max(1000).default(""),market:z.enum(["DOMESTIC","FOREIGN","UNSPECIFIED"]).optional()});
+app.get("/api/reports/doubtful",(req,res)=>{
+  const rows=db.prepare("SELECT id,customer_name customerName,amount_cents amountCents,note,market,updated_at updatedAt FROM doubtful_receivables WHERE (?='ALL' OR market=?) ORDER BY id").all(String(req.query.market||"ALL"),String(req.query.market||"ALL")) as {id:number;customerName:string;amountCents:number;note:string;updatedAt:string}[];
   res.json({rows:rows.map(({amountCents,...row})=>({...row,amount:amountCents/100})),total:rows.reduce((t,r)=>t+r.amountCents,0)/100});
 });
 app.post("/api/reports/doubtful",allow("ADMIN","ACCOUNTING","SALES"),(req,res)=>{
   const parsed=doubtfulSchema.safeParse(req.body);
   if(!parsed.success)return res.status(400).json({message:"Cari adı, geçerli tutar ve açıklamayı kontrol edin."});
   const x=parsed.data;
-  const result=db.prepare("INSERT INTO doubtful_receivables(customer_name,amount_cents,note) VALUES (?,?,?)").run(x.customerName,Math.round(x.amount*100),x.note);
+  const result=db.prepare("INSERT INTO doubtful_receivables(customer_name,amount_cents,note,market) VALUES (?,?,?,?)").run(x.customerName,Math.round(x.amount*100),x.note,x.market||"UNSPECIFIED");
   res.status(201).json({id:Number(result.lastInsertRowid),message:"Bilgi kaydı eklendi."});
 });
 app.put("/api/reports/doubtful/:id",allow("ADMIN","ACCOUNTING","SALES"),(req,res)=>{
   const parsed=doubtfulSchema.safeParse(req.body);
   if(!parsed.success)return res.status(400).json({message:"Cari adı, geçerli tutar ve açıklamayı kontrol edin."});
   const x=parsed.data;
-  const result=db.prepare("UPDATE doubtful_receivables SET customer_name=?,amount_cents=?,note=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").run(x.customerName,Math.round(x.amount*100),x.note,Number(req.params.id));
+  const result=db.prepare("UPDATE doubtful_receivables SET customer_name=?,amount_cents=?,note=?,market=COALESCE(?,market),updated_at=CURRENT_TIMESTAMP WHERE id=?").run(x.customerName,Math.round(x.amount*100),x.note,x.market||null,Number(req.params.id));
   if(!result.changes)return res.status(404).json({message:"Kayıt bulunamadı."});
   res.json({message:"Bilgi kaydı güncellendi."});
 });
@@ -2246,7 +2297,7 @@ app.delete("/api/reports/doubtful/:id",allow("ADMIN","ACCOUNTING","SALES"),(req,
   res.json({message:"Bilgi kaydı listeden çıkarıldı."});
 });
 
-app.get("/api/reports/machine-orders", allow("ADMIN","SALES","ACCOUNTING","AUDITOR"), (req, res) => {
+app.get(["/api/reports/machine-orders","/api/reports/products"], allow("ADMIN","SALES","ACCOUNTING","AUDITOR"), (req, res) => {
   if(req.user.role!=="ADMIN"&&!req.user.permissions?.includes("SALES"))return res.status(403).json({message:"Sipariş raporunu görüntüleme yetkiniz bulunmuyor."});
   const today=istanbulToday();
   const parsed=z.object({from:z.string().date().optional(),to:z.string().date().optional(),includePending:z.enum(["true","false"]).optional()}).safeParse(req.query);
@@ -2254,17 +2305,17 @@ app.get("/api/reports/machine-orders", allow("ADMIN","SALES","ACCOUNTING","AUDIT
   const from=parsed.data.from||`${today.slice(0,4)}-01-01`;const to=parsed.data.to||today;
   if(from>to)return res.status(400).json({message:"Başlangıç tarihi bitiş tarihinden sonra olamaz."});
   const statuses = req.query.includePending === "true" ? ["APPROVED", "COMPLETED", "PENDING_APPROVAL"] : ["APPROVED", "COMPLETED"];
-  const rows = db.prepare(`SELECT c.id customerId,c.code customerCode,c.id customerId,c.name customerName,c.city customerCity,
+  const rows = db.prepare(`SELECT c.id customerId,c.code customerCode,c.id customerId,c.name customerName,c.city customerCity,c.is_foreign isForeign,c.country,
       EXISTS(SELECT 1 FROM customer_tags ct WHERE ct.customer_id=c.id AND ct.tag='DEALER') isDealer,
-      p.id productId,p.name productName,p.manufacturer_model model,p.product_group productGroup,p.product_subgroup productSubgroup,
+      p.id productId,p.code productCode,p.name productName,p.unit,s.order_kind orderKind,p.is_custom isCustom,p.manufacturer_model model,p.product_group productGroup,p.product_subgroup productSubgroup,
       SUM(si.quantity) quantity,
       SUM((SELECT COALESCE(SUM(ri.quantity),0) FROM sale_return_items ri WHERE ri.sale_item_id=si.id)) returnedQuantity,
       SUM((SELECT COALESCE(SUM(shi.quantity),0) FROM shipment_items shi JOIN shipments sh ON sh.id=shi.shipment_id WHERE shi.sale_item_id=si.id AND sh.status='DELIVERED')) shippedQuantity,
       ROUND(SUM((si.line_total-(SELECT COALESCE(SUM(ri.line_total),0) FROM sale_return_items ri WHERE ri.sale_item_id=si.id))*s.exchange_rate),2) tryTotal,
-      COUNT(DISTINCT s.id) orderCount
+      COUNT(DISTINCT s.id) orderCount,GROUP_CONCAT(DISTINCT s.id) saleIds
     FROM sale_items si JOIN sales s ON s.id=si.sale_id JOIN products p ON p.id=si.product_id JOIN customers c ON c.id=s.customer_id
-    WHERE ${customerScope(req)} AND p.part_category='MACHINE' AND s.status IN (${statuses.map(() => "?").join(",")}) AND COALESCE(s.order_date,date(s.created_at)) BETWEEN ? AND ?
-    GROUP BY c.id,p.id ORDER BY c.name,p.product_group,p.name`).all(...statuses, from, to);
+    WHERE ${customerScope(req)} AND ${req.query.orderKind&&req.query.orderKind!=='ALL'?orderScope(req):req.path.endsWith('/machine-orders')&&!req.query.orderKind?"p.part_category='MACHINE'":'1=1'} AND s.status IN (${statuses.map(() => "?").join(",")}) AND COALESCE(s.order_date,date(s.created_at)) BETWEEN ? AND ?
+    GROUP BY c.id,p.id,s.order_kind ORDER BY c.name,p.product_group,p.name`).all(...statuses, from, to);
   res.json({ from, to, includePending: statuses.length === 3, rows });
 });
 
@@ -2562,7 +2613,7 @@ app.get("/api/approvals", allow("ADMIN", "AUDITOR"), (req, res) => {
     c.id customerId,c.name customerName, c.balance, c.risk_limit riskLimit, u.name requestedBy
     FROM approvals a LEFT JOIN sale_revision_requests rr ON rr.id=a.revision_request_id JOIN sales s ON a.entity_type='SALE' AND s.id=a.entity_id
     JOIN customers c ON c.id=s.customer_id JOIN users u ON u.id=a.requested_by
-    WHERE ${customerScope(req)} AND a.assigned_to=? ORDER BY CASE a.status WHEN 'PENDING' THEN 0 ELSE 1 END, a.id DESC`,
+    WHERE ${customerScope(req)} AND ${orderScope(req)} AND a.assigned_to=? ORDER BY CASE a.status WHEN 'PENDING' THEN 0 ELSE 1 END, a.id DESC`,
     )
     .all(req.user.id);
   res.json(approvals.map(({revisionPreviewJson,...row})=>({...row,revision:revisionPreviewJson?JSON.parse(String(revisionPreviewJson)):null})));
@@ -2794,15 +2845,18 @@ app.get(
   "/api/shipments",
   allow("ADMIN", "SALES", "SHIPPING", "ACCOUNTING", "AUDITOR"),
   (req, res) => {
+    const parsed=z.object({customerId:z.coerce.number().int().positive().optional(),productId:z.coerce.number().int().positive().optional(),saleId:z.coerce.number().int().positive().optional(),orderFrom:z.string().date().optional(),orderTo:z.string().date().optional()}).safeParse(req.query);
+    if(!parsed.success)return res.status(400).json({message:'Sevkiyat kayıt filtreleri geçersiz.'});
+    const f=parsed.data;if(f.orderFrom&&f.orderTo&&f.orderFrom>f.orderTo)return res.status(400).json({message:'Sipariş tarih aralığı geçersiz.'});
     const rows = db
         .prepare(
           `SELECT sh.id,sh.number,sh.status,sh.planned_date plannedDate,sh.actual_date actualDate,sh.delivery_address deliveryAddress,
     sh.vehicle_plate vehiclePlate,sh.driver_name driverName,sh.dispatch_number dispatchNumber,sh.recipient_name recipientName,
-    s.id saleId,s.number saleNumber,c.id customerId,c.name customerName,
+    s.id saleId,s.number saleNumber,c.id customerId,c.name customerName,c.is_foreign isForeign,c.country,s.order_kind orderKind,
     (SELECT COALESCE(SUM(quantity),0) FROM shipment_items WHERE shipment_id=sh.id) totalQuantity
-    FROM shipments sh JOIN sales s ON s.id=sh.sale_id JOIN customers c ON c.id=sh.customer_id WHERE ${customerScope(req)} ORDER BY sh.planned_date,sh.id DESC`,
+    FROM shipments sh JOIN sales s ON s.id=sh.sale_id JOIN customers c ON c.id=sh.customer_id WHERE ${customerScope(req)} AND ${orderScope(req)} AND (? IS NULL OR sh.customer_id=?) AND (? IS NULL OR sh.sale_id=?) AND (? IS NULL OR EXISTS(SELECT 1 FROM shipment_items x WHERE x.shipment_id=sh.id AND x.product_id=?)) AND (? IS NULL OR COALESCE(s.order_date,date(s.created_at))>=?) AND (? IS NULL OR COALESCE(s.order_date,date(s.created_at))<=?) ORDER BY sh.planned_date,sh.id DESC`,
         )
-        .all();
+        .all(f.customerId??null,f.customerId??null,f.saleId??null,f.saleId??null,f.productId??null,f.productId??null,f.orderFrom??null,f.orderFrom??null,f.orderTo??null,f.orderTo??null);
     const groups=shipmentQuantityGroups(db,customerScope(req));
     res.json(rows.map(row=>({...row,quantities:groups.get(Number(row.id))||[]})));
   },
@@ -3043,7 +3097,7 @@ app.get(
     LEFT JOIN receipts r ON r.id=(SELECT MAX(r2.id) FROM receipts r2 WHERE r2.customer_id=n.customer_id AND (r2.payment_schedule_id=n.payment_schedule_id OR (n.payment_schedule_id IS NULL AND r2.reference=n.number AND r2.method=n.instrument_type)) AND r2.status='COMPLETED')
     LEFT JOIN instrument_movements dm ON dm.id=(SELECT MAX(im.id) FROM instrument_movements im WHERE im.instrument_id=n.id AND im.discount_rate IS NOT NULL)
     LEFT JOIN instrument_movements em ON em.id=(SELECT MAX(im2.id) FROM instrument_movements im2 WHERE im2.instrument_id=n.id AND im2.movement_kind='ENDORSEMENT')
-    WHERE ${customerScope(req)} ORDER BY n.due_date,n.id`,
+    WHERE ${customerScope(req)} AND ${orderScope(req)} ORDER BY n.due_date,n.id`,
         )
         .all(),
     );
@@ -3470,7 +3524,7 @@ app.get(
         .prepare(
           `SELECT e.id,e.document_type documentType,e.source_type sourceType,e.source_id sourceId,e.provider,
     e.external_id externalId,e.uuid,e.document_number documentNumber,e.status,e.error_message errorMessage,e.created_at createdAt,
-    COALESCE(s.number,sh.number) sourceNumber FROM e_documents e LEFT JOIN sales s ON e.source_type='SALE' AND s.id=e.source_id LEFT JOIN shipments sh ON e.source_type='SHIPMENT' AND sh.id=e.source_id JOIN customers c ON c.id=COALESCE(s.customer_id,sh.customer_id) WHERE ${customerScope(req)} ORDER BY e.id DESC`,
+    COALESCE(s.number,sh.number) sourceNumber FROM e_documents e LEFT JOIN sales s ON e.source_type='SALE' AND s.id=e.source_id LEFT JOIN shipments sh ON e.source_type='SHIPMENT' AND sh.id=e.source_id JOIN customers c ON c.id=COALESCE(s.customer_id,sh.customer_id) LEFT JOIN sales fs ON fs.id=COALESCE(s.id,sh.sale_id) WHERE ${customerScope(req)} AND ${orderScope(req,"fs")} ORDER BY e.id DESC`,
         )
         .all(),
     );

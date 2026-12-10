@@ -1,4 +1,4 @@
-import { seedDemoSpareParts } from './demo-parts.ts'
+import { retireDemoSpareParts } from './demo-parts.ts'
 import { machineCatalog } from './machine-catalog.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
@@ -468,6 +468,16 @@ export function migrate() {
   addColumn('customers', 'district', 'TEXT')
   addColumn('customers', 'address', 'TEXT')
   addColumn('customers', 'tax_office', 'TEXT')
+  addColumn('customers', 'is_foreign', 'INTEGER NOT NULL DEFAULT 0 CHECK(is_foreign IN (0,1))')
+  addColumn('customers', 'country', 'TEXT')
+  addColumn('customers', 'customer_kind', "TEXT NOT NULL DEFAULT 'COMPANY'")
+  db.exec(`CREATE TABLE IF NOT EXISTS part_catalog_entries (
+    id INTEGER PRIMARY KEY, source_key TEXT NOT NULL UNIQUE, product_id INTEGER NOT NULL REFERENCES products(id),
+    model TEXT NOT NULL, section TEXT NOT NULL, position TEXT, assembly_quantity REAL,
+    dealer_price REAL, retail_price REAL, source TEXT NOT NULL, page INTEGER NOT NULL, warning TEXT
+  ); CREATE INDEX IF NOT EXISTS part_catalog_product_idx ON part_catalog_entries(product_id)`)
+  db.exec('CREATE TABLE IF NOT EXISTS customer_catalog_imports (catalog_key TEXT PRIMARY KEY, customer_id INTEGER NOT NULL REFERENCES customers(id), created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)')
+  addColumn('part_catalog_entries', 'source_name', 'TEXT')
   // Siparişte tek seferlik yazılan, katalogda görünmeyen ürün (ör. "Römork 5 ton, 5 lastikli").
   addColumn('products', 'is_custom', 'INTEGER NOT NULL DEFAULT 0')
   // Açılış bakiyesi (devir) düzeltmeleri: muhasebe kaydı değiştirilmez, fark ayrı satırla işlenir.
@@ -565,6 +575,7 @@ export function migrate() {
       add.run('ALİMAR MAKİNA SAN. TİC. AŞ.',3908751,'2018 yılından kalan bakiye')
     })
   }
+  addColumn('doubtful_receivables', 'market', "TEXT NOT NULL DEFAULT 'UNSPECIFIED'")
   db.exec(`CREATE TABLE IF NOT EXISTS advance_balance_adjustments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     customer_id INTEGER NOT NULL REFERENCES customers(id),
@@ -626,7 +637,7 @@ export function seed() {
     renameDemo.run('CLM-RMK-001', 'Römork', 'CLM-SRV-001', 'Kurulum ve Devreye Alma', 'CLM-RMK-001')
   })
   transaction(() => seedMachineCatalog())
-  if(process.env.NODE_ENV!=='production')transaction(() => seedDemoSpareParts(db))
+  transaction(() => retireDemoSpareParts(db))
   if (count > 0) { ensureSecurityAndLedger(); return }
 
   transaction(() => {

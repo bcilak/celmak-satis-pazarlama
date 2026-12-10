@@ -19,6 +19,7 @@ async function get(path, status = 200, user = 2) {
   return body;
 }
 try {
+  db.prepare("INSERT INTO products(code,name,unit,unit_price,minimum_price,vat_rate,stock_quantity,part_category) VALUES('NAV-PART','Navigation fixture','Adet',10,0,20,1,'OTHER')").run();
   const customers = db
     .prepare("SELECT id FROM customers ORDER BY id LIMIT 2")
     .all();

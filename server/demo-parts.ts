@@ -53,6 +53,7 @@ const groups: { code: string; machine: string; parts: [string, number, number, '
   ] },
 ]
 
+/** Only for explicit test fixtures. Never called by normal startup. */
 export function seedDemoSpareParts(db: DatabaseSync) {
   const insert = db.prepare(`INSERT INTO products
     (code,name,unit,unit_price,minimum_price,vat_rate,stock_quantity,part_category,inventory_source)
@@ -63,4 +64,19 @@ export function seedDemoSpareParts(db: DatabaseSync) {
         `${group.machine} · ${name}`, unit || 'Adet', price, Math.round(price * 0.9), stock, category)
     })
   }
+}
+
+/** Retire only the exact illustrative identities; preserve IDs and financial history. */
+export function retireDemoSpareParts(db: DatabaseSync) {
+  const retired: number[] = []
+  for (const group of groups) for (const [index, [name]] of group.parts.entries()) {
+    const code = `CLM-YP-${group.code}-${String(index + 1).padStart(3, '0')}`
+    const fullName = `${group.machine} · ${name}`
+    const row = db.prepare("SELECT id,name FROM products WHERE code=? AND name=? AND inventory_source='LOCAL' AND part_category<>'MACHINE' AND is_custom=0 AND active=1").get(code,fullName)
+    if (!row) continue
+    db.prepare('UPDATE products SET active=0 WHERE id=?').run(row.id)
+    db.prepare("INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,old_value,new_value,correlation_id,actor_name) VALUES(NULL,'PART_DEMO_REMOVED','product',?,?,?,'demo-parts-retirement','Sistem')").run(String(row.id),JSON.stringify({code,name:row.name,active:1}),JSON.stringify({active:0,reason:'Örnek yedek parça kaydı katalogdan kaldırıldı; geçmiş bağlantıları korundu.'}))
+    retired.push(Number(row.id))
+  }
+  return retired
 }

@@ -1,5 +1,6 @@
+import {BusinessNavLink as NavLink} from "./BusinessFilterControls";
 import { useEffect, useRef, useState } from "react";
-import { useNavigate, NavLink, useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { Search, X, RefreshCw, ArrowRight, ClipboardList } from "lucide-react";
 import { api } from "./api";
 import { useRemoteResource } from "./useRemoteResource";

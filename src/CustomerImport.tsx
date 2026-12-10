@@ -1,5 +1,5 @@
+import {BusinessNavLink as NavLink} from "./BusinessFilterControls";
 import { useEffect, useMemo, useState, type ChangeEvent } from "react";
-import { NavLink } from "react-router-dom";
 import { CheckCircle2, FileSpreadsheet, Upload } from "lucide-react";
 import { api } from "./api";
 import { customerTagLabels, type Customer } from "./types";

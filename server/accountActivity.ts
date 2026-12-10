@@ -1,6 +1,6 @@
 import { normalizeSearch } from "../src/search.ts";
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
-export type ActivityFilters = {scope?:"REAL"|"TEST"|"ALL";customerId?:number;from?:string;to?:string;kind?:string;method?:string;search?:string;page:number};
+export type ActivityFilters = {scope?:"REAL"|"TEST"|"ALL";market?:"ALL"|"DOMESTIC"|"FOREIGN";orderKind?:"ALL"|"MACHINE"|"SPARE_PART";customerId?:number;from?:string;to?:string;kind?:string;method?:string;search?:string;page:number};
 export function accountActivity(db:DatabaseSync, filter:ActivityFilters, exportAll=false) {
   db.function("activity_search",{deterministic:true},value=>normalizeSearch(String(value??"")));
   const customerWhere=filter.customerId ? "WHERE at.customer_id=?" : "";
@@ -12,7 +12,7 @@ export function accountActivity(db:DatabaseSync, filter:ActivityFilters, exportA
       COALESCE(r.method,ni.instrument_type,CASE WHEN at.transaction_type='CARD_RECEIPT' THEN 'CREDIT_CARD' WHEN at.transaction_type IN ('CASH_RECEIPT','DOWN_PAYMENT') THEN 'CASH' ELSE '' END) method,
       at.currency currency,at.foreign_amount originalAmount,at.exchange_rate exchangeRate,
       s.id saleId,s.number saleNumber,NULL shipmentId,NULL shipmentNumber,ni.id instrumentId,ni.number instrumentNumber,
-      NULL quantity,NULL unit,NULL unitPrice,NULL shipmentValue,NULL shipmentTryValue,NULL status,u.name createdBy,u.email createdByEmail
+      NULL quantity,NULL unit,NULL unitPrice,NULL shipmentValue,NULL shipmentTryValue,NULL status,u.name createdBy,u.email createdByEmail,c.is_foreign isForeign,c.country,s.order_kind orderKind
     FROM ledger at JOIN customers c ON c.id=at.customer_id
     LEFT JOIN receipts r ON at.source_type IN ('RECEIPT','RECEIPT_REVERSAL') AND r.id=at.source_id
     LEFT JOIN instrument_movements im ON at.source_type='INSTRUMENT_MOVEMENT' AND im.id=at.source_id
@@ -27,26 +27,27 @@ export function accountActivity(db:DatabaseSync, filter:ActivityFilters, exportA
       shi.quantity,p.unit,ROUND(si.line_total/si.quantity,4),
       CASE WHEN sh.status='DELIVERED' THEN ROUND(shi.quantity*si.line_total/si.quantity,2) END,
       CASE WHEN sh.status='DELIVERED' THEN ROUND(ROUND(shi.quantity*si.line_total/si.quantity,2)*s.exchange_rate,2) END,
-      sh.status,u.name,u.email
+      sh.status,u.name,u.email,c.is_foreign,c.country,s.order_kind
     FROM shipment_items shi JOIN shipments sh ON sh.id=shi.shipment_id JOIN sale_items si ON si.id=shi.sale_item_id
     JOIN sales s ON s.id=sh.sale_id JOIN customers c ON c.id=sh.customer_id JOIN products p ON p.id=shi.product_id LEFT JOIN users u ON u.id=sh.created_by
     ${filter.customerId ? "WHERE sh.customer_id="+filter.customerId : ""}
     UNION ALL
     SELECT 'I-'||im.id,im.movement_date,'INSTRUMENT',c.id,c.code,c.name,
       COALESCE(im.note,'')||CASE WHEN im.counterparty IS NOT NULL THEN ' · '||im.counterparty ELSE '' END,'INSTRUMENT_STATUS',0,0,NULL,
-      ni.instrument_type,ni.currency,ni.amount,ni.exchange_rate,s.id,s.number,NULL,NULL,ni.id,ni.number,NULL,NULL,NULL,NULL,NULL,im.to_status,u.name,u.email
+      ni.instrument_type,ni.currency,ni.amount,ni.exchange_rate,s.id,s.number,NULL,NULL,ni.id,ni.number,NULL,NULL,NULL,NULL,NULL,im.to_status,u.name,u.email,c.is_foreign,c.country,s.order_kind
     FROM instrument_movements im JOIN negotiable_instruments ni ON ni.id=im.instrument_id JOIN customers c ON c.id=ni.customer_id
     LEFT JOIN sales s ON s.id=ni.sale_id LEFT JOIN users u ON u.id=im.created_by
     ${filter.customerId ? "WHERE ni.customer_id="+filter.customerId : ""}
   )`;
-  const scope=filter.scope === "ALL" ? "1=1" : `is_test=${filter.scope === "TEST" ? 1 : 0}`;
+  const scope=`(${filter.scope === "ALL" ? "1=1" : `is_test=${filter.scope === "TEST" ? 1 : 0}`}) AND (${filter.market==="FOREIGN"?"is_foreign=1":filter.market==="DOMESTIC"?"is_foreign=0":"1=1"})`;
   const conditions:string[]=[`customerId IN (SELECT id FROM customers WHERE ${scope})`];
+  if(filter.orderKind&&filter.orderKind!=="ALL"){conditions.push("orderKind=?");params.push(filter.orderKind);}
   if(filter.from){conditions.push('date>=?');params.push(filter.from);}
   if(filter.to){conditions.push('date<=?');params.push(filter.to);}
   if(filter.kind && filter.kind!=='ALL'){conditions.push('kind=?');params.push(filter.kind);}
   if(filter.method && filter.method!=='ALL'){conditions.push('method=?');params.push(filter.method);}
   if(filter.search){for(const word of normalizeSearch(filter.search).split(/\s+/).filter(Boolean)){
-    conditions.push("activity_search(customerName||' '||customerCode||' '||COALESCE(description,'')||' '||COALESCE(saleNumber,'')||' '||COALESCE(shipmentNumber,'')||' '||COALESCE(instrumentNumber,'')||' '||COALESCE(createdBy,'')||' '||COALESCE(createdByEmail,'')) LIKE ?");params.push('%'+word+'%');
+    conditions.push("activity_search(customerName||' '||customerCode||' '||COALESCE(country,'')||' '||COALESCE(description,'')||' '||COALESCE(saleNumber,'')||' '||COALESCE(shipmentNumber,'')||' '||COALESCE(instrumentNumber,'')||' '||COALESCE(createdBy,'')||' '||COALESCE(createdByEmail,'')) LIKE ?");params.push('%'+word+'%');
   }}
   const where=conditions.length?' WHERE '+conditions.join(' AND '):'';
   const summary=db.prepare(cte+` SELECT COUNT(*) count,ROUND(COALESCE(SUM(debit),0),2) debit,ROUND(COALESCE(SUM(credit),0),2) credit,
