@@ -10,5 +10,13 @@ data
 *.log
 *.tsbuildinfo
 .env
+.env.*
+!.env.example
+deploy/*.env
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
 CELMAK_TEKNIK_DOKUMANTASYON.pdf
 tests

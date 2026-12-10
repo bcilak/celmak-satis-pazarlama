@@ -1,6 +1,6 @@
 import type { RevisionPreview } from "./RevisionReview";
 export type Role = "ADMIN" | "SALES" | "ACCOUNTING" | "SHIPPING" | "AUDITOR";
-export type User = { id: number; name: string; role: Role; email: string; permissions?:string[]; mustChangePassword?: number | boolean };
+export type User = { responsibilityScope?: "ALL"|"FOREIGN"|"SPARE_PART"; id: number; name: string; role: Role; email: string; permissions?:string[]; mustChangePassword?: number | boolean };
 export type Customer = {
   active?: number;
   isTest?: number;
@@ -61,6 +61,9 @@ export type Product = {
   isCustom?: number;
 };
 export type Sale = {
+  approvalRequired?:number;
+  canManage?:boolean;
+  fulfillmentStatus?: "DELIVERED"|"PARTIAL"|"PLANNED"|"NOT_SHIPPED";
   isForeign?: number;
   country?: string | null;
   customerId?: number;
@@ -103,6 +106,7 @@ export type Approval = {
   requestedBy: string;
 };
 export type Instrument = {
+  canManage?:boolean;
   id: number;
   number: string;
   instrumentType: "CHECK" | "PROMISSORY_NOTE";

@@ -18,7 +18,7 @@ export function ProductSalesReport(){
  const filters=new URLSearchParams(params);filters.set('from',from);filters.set('to',to);
  const {data,error,loading,reload}=useRemoteResource<Report>(errorDate?null:'/reports/products?'+filters.toString());
  const rows=data?.rows||[];
- const pageSize=50,page=Math.max(1,Math.min(Number(params.get("page"))||1,Math.ceil(rows.length/pageSize)||1));
+ const pageSize=50,page=Math.max(1,Math.min(Math.trunc(Number(params.get("page")))||1,Math.ceil(rows.length/pageSize)||1));
  const units=new Map<string,{net:number;shipped:number}>();
  for(const r of rows){const unit=(r.unit||'Adet').trim().toLocaleUpperCase('tr'),g=units.get(unit)||{net:0,shipped:0};g.net+=r.quantity-r.returnedQuantity;g.shipped+=r.shippedQuantity;units.set(unit,g);}
  const orderIds=new Set(rows.flatMap(r=>(r.saleIds||'').split(',').filter(Boolean)));

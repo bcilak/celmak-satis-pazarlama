@@ -55,9 +55,9 @@ try{
  await call('/sales','POST',{...payload,items:[{...payload.items[0],unitPrice:0}]},sales,400);
  const order=await call('/sales','POST',payload,sales,201);
  assert.equal(order.grandTotal,360);assert.equal(order.subtotal,300);assert.equal(order.vatTotal,60);
- await call(`/sales/${order.id}/submit`,'POST',undefined,sales);
- const approval=(await call('/approvals')).find(a=>a.saleId===order.id&&a.status==='PENDING');assert.ok(approval);
- await call(`/approvals/${approval.id}/decision`,'POST',{decision:'APPROVED'});
+ assert.equal(db.prepare('SELECT status FROM sales WHERE id=?').get(order.id).status,'APPROVED');
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM approvals WHERE entity_id=?').get(order.id).n,0);
+ await call(`/sales/${order.id}/submit`,'POST',undefined,sales,409);
  assert.equal((await call(`/customers/${person.id}`)).customer.balance,0);
  let detail=await call(`/sales/${order.id}/detail`);assert.equal(detail.items.length,2);assert.equal(detail.sale.formName,'Başka bir isim');
  const shipment=await call('/shipments','POST',{saleId:order.id,plannedDate:'2026-12-01',deliveryAddress:'Alıcı adresi',items:[{saleItemId:detail.items[0].id,quantity:1}]},admin,201);
@@ -70,5 +70,5 @@ try{
  const ui=readFileSync(new URL('../src/App.tsx',import.meta.url),'utf8');
  assert.match(ui,/orderKind==="SPARE_PART" \|\| selectedProduct.manualPrice \? 0/);
  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
- console.log('PASS: PDF references, shared parts, import idempotence, manual VAT-inclusive prices, person buyer reuse, multi-machine order, card approval and partial shipment.');
+ console.log('PASS: PDF references, shared parts, import idempotence, manual VAT-inclusive prices, person buyer reuse, multi-machine order, automatic card posting and partial shipment.');
 }finally{db.close();}

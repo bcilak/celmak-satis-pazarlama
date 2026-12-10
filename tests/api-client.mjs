@@ -15,6 +15,8 @@ try{
  const file=await apiFile('/export');assert.ok(file instanceof Blob);assert.ok((await file.text()).includes('Tarih;Tutar'));
  globalThis.fetch=async()=>new Response(JSON.stringify({message:'No export permission'}),{status:403,headers:{'content-type':'application/json'}});
  await assert.rejects(apiFile('/export'),/No export permission/);
+ globalThis.fetch=async()=>Response.json({message:'Existing buyer',matches:[{id:7,name:'Fixture',active:1}]},{status:409});
+ await assert.rejects(api('/sales/person-buyer',{method:'POST',body:'{}'}),error=>error.status===409&&error.data.matches[0].id===7&&error.message==='Existing buyer');
  globalThis.fetch=async()=>new Response('<html>login</html>',{headers:{'content-type':'text/html'}});
  await assert.rejects(apiFile('/export'),/CSV/);await assert.rejects(api('/test'),/beklenmeyen/);
  globalThis.fetch=async()=>{throw new TypeError('offline');};await assert.rejects(api('/test'),/Sunucuya/);

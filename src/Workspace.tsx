@@ -119,6 +119,7 @@ export function GlobalSearch({ user }: { user: User }) {
       <button
         type="button"
         className="mini-btn global-search-trigger"
+        aria-label="Genel arama"
         onClick={() => {setGeneration(v=>v+1);setActive(0);setOpen(true);}}
       >
         <Search size={16} />

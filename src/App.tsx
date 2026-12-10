@@ -1,3 +1,5 @@
+import {SaleResponsibility} from "./SaleResponsibility";
+import {ShipmentDetailsEditor} from "./ShipmentDetailsEditor";
 import {orderKindLabels} from "./businessFilters";
 import {ProductSalesReport} from "./ProductSalesReport";
 import {BusinessNavLink as NavLink} from "./BusinessFilterControls";
@@ -6,7 +8,7 @@ import { PersonBuyer } from "./PersonBuyer";
 import { SpareCatalogPicker, PartsCatalogImport, PartReferencePrices } from "./SpareCatalogPicker";
 import { customerMarketMatches } from "./foreignCustomers";
 import { ForeignCustomerImport } from "./ForeignCustomerImport";
-import { canOpenModule, canCreateOrder, canCreateShipment } from "./userAccess";
+import { canOpenModule, canCreateOrder, canCreateShipment, isResponsible, canManageFinance, canManageShipments } from "./userAccess";
 import { ProductDetail } from "./ProductDetail";
 import { RecordLink, RecordNavigationProvider } from "./RecordLink";
 import { recordLink } from "./recordLinks";
@@ -307,7 +309,7 @@ function App() {
           <span className="brand-caption">SATIŞ VE SİPARİŞ YÖNETİMİ</span>
         </NavLink>
         <nav>
-          {menu.filter(([permission])=>can(permission)).map(([,to,label,icon])=><SideLink key={to} to={to} icon={icon} label={label} badge={to==="/onaylar"&&pendingApprovals>0?String(pendingApprovals):undefined} close={()=>setMobileOpen(false)}/>)}
+          {menu.filter(([permission,to])=>can(permission)&&!(session.currentUser.responsibilityScope==="SPARE_PART"&&to==="/raporlar/supheli")).map(([,to,label,icon])=><SideLink key={to} to={to} icon={icon} label={label} badge={to==="/onaylar"&&pendingApprovals>0?String(pendingApprovals):undefined} close={()=>setMobileOpen(false)}/>)}
         </nav>
         <div className="sidebar-foot">
           <ShieldCheck />
@@ -323,6 +325,8 @@ function App() {
         <header className="topbar">
           <button
             className="icon-btn mobile-menu"
+            aria-label={mobileOpen?"Menüyü kapat":"Menüyü aç"}
+            aria-expanded={mobileOpen}
             onClick={() => setMobileOpen(!mobileOpen)}
           >
             <Menu />
@@ -348,7 +352,7 @@ function App() {
               </div>
               <span>
                 <b>{session.currentUser.name}</b>
-                <small>{roleLabels[session.currentUser.role]}</small>
+                <small>{session.currentUser.responsibilityScope==="FOREIGN"?"Yurt dışı sorumlusu":session.currentUser.responsibilityScope==="SPARE_PART"?"Yedek parça sorumlusu":roleLabels[session.currentUser.role]}</small>
               </span>
               <button className="logout-btn" onClick={logout}>
                 Çıkış
@@ -359,7 +363,7 @@ function App() {
         <div className="page">
           {logoutError&&<div className="error-box" role="alert">{logoutError}</div>}
           <PaymentDueAlert user={session.currentUser}/>
-          <BusinessFilterFrame><Routes>
+          <BusinessFilterFrame responsibilityScope={session.currentUser.responsibilityScope}><Routes>
             <Route
               path="/"
               element={guard("DASHBOARD",<Dashboard user={session.currentUser} />)}
@@ -367,11 +371,11 @@ function App() {
             <Route path="/is-merkezi" element={guard("WORKSPACE",<WorkCenter user={session.currentUser}/>)} />
             <Route path="/cari-hareketler" element={guard("ACCOUNT_ACTIVITY",<AccountActivity user={session.currentUser}/>)} />
             <Route path="/musteriler" element={guard("CUSTOMERS",<Customers user={session.currentUser} />)} />
-            <Route path="/musteriler/yeni" element={guard("CUSTOMERS",<NewCustomer />)} />
+            <Route path="/musteriler/yeni" element={guard("CUSTOMERS",<NewCustomer user={session.currentUser} />)} />
             <Route path="/musteriler/ice-aktar" element={guard("CUSTOMERS",<CustomerImport />)} />
             <Route path="/musteriler/satinalma-tedarikcileri" element={guard("CUSTOMERS",["ADMIN","ACCOUNTING"].includes(session.currentUser.role)?<SupplierSync />:<Empty title="Erişim yok" text="Satınalmadan tedarikçi aktarımını yönetici veya muhasebe yapabilir."/>)} />
             <Route path="/musteriler/acilis-bakiyesi" element={guard("CUSTOMERS",["ADMIN","ACCOUNTING"].includes(session.currentUser.role)?<OpeningBalanceImport />:<Empty title="Erişim yok" text="Açılış bakiyesi aktarımını yönetici veya muhasebe yapabilir."/>)} />
-            <Route path="/musteriler/:id/duzenle" element={guard("CUSTOMERS",<NewCustomer key="edit" />)} />
+            <Route path="/musteriler/:id/duzenle" element={guard("CUSTOMERS",<NewCustomer user={session.currentUser} key="edit" />)} />
             <Route path="/musteriler/:id" element={guard("CUSTOMERS",<CustomerDetail user={session.currentUser} />)} />
             <Route
               path="/satislar"
@@ -664,13 +668,13 @@ function Customers({ user }: { user: User }) {
         description="Müşteri, bayi ve tedarikçi carileri; bakiye, risk ve iletişim bilgileri."
         action={
           <div className="head-actions">
-            {["ADMIN", "ACCOUNTING"].includes(user.role) && (
+            {["ADMIN","ACCOUNTING"].includes(user.role) && (
               <NavLink className="mini-btn" to="/musteriler/acilis-bakiyesi">
                 <CircleDollarSign />
                 Açılış bakiyesi aktar
               </NavLink>
             )}
-            {["ADMIN", "ACCOUNTING"].includes(user.role) && (
+            {["ADMIN","ACCOUNTING"].includes(user.role) && (
               <NavLink className="mini-btn" to="/musteriler/satinalma-tedarikcileri">
                 <PackageCheck />
                 Satınalmadan tedarikçileri çek
@@ -766,12 +770,16 @@ function Customers({ user }: { user: User }) {
 }
 
 /** Yeni cari açma; URL'de :id varsa aynı form mevcut cariyi düzenler. */
-function NewCustomer() {
+function NewCustomer({user}:{user:User}) {
+  const {id}=useParams();
+  return <CustomerForm key={id||"new"} user={user}/>;
+}
+function CustomerForm({user}:{user:User}) {
   const guard=useUnsavedChanges();
   const navigate = useNavigate();
   const { id: editId } = useParams();
   const [formParams]=useSearchParams();
-  const [isForeign,setIsForeign]=useState(formParams.get("bolge")==="FOREIGN");
+  const [isForeign,setIsForeign]=useState(user.responsibilityScope==="FOREIGN"||formParams.get("bolge")==="FOREIGN"||formParams.get("market")==="FOREIGN");
   const [country,setCountry]=useState("");
   const [source, setSource] = useState("AUTO");
   const [busy, setBusy] = useState(false);
@@ -780,14 +788,17 @@ function NewCustomer() {
   const [initial, setInitial] = useState<(Customer & { taxNumber?: string | null }) | null>(null);
   useEffect(() => {
     if (!editId) return;
-    api<{ customer: Customer & { taxNumber?: string | null } }>(`/customers/${editId}`)
+    const controller=new AbortController();
+    api<{ customer: Customer & { taxNumber?: string | null } }>(`/customers/${editId}`,{signal:controller.signal})
       .then(({ customer }) => {
+        if(controller.signal.aborted)return;
         setInitial(customer);
         setIsForeign(!!customer.isForeign);
         setCountry(customer.isForeign?customer.country||"":"");
         setTags((customer.tags || "CUSTOMER").split(","));
       })
-      .catch((e) => setError(e.message));
+      .catch((e) => {if(!controller.signal.aborted)setError(e.message);});
+    return()=>controller.abort();
   }, [editId]);
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -844,7 +855,7 @@ function NewCustomer() {
       <section className="panel customer-form">
         <div className="form-block">
           <h2>Temel bilgiler</h2>
-          <label className="field"><span><input type="checkbox" checked={isForeign} onChange={e=>setIsForeign(e.target.checked)}/> Yurt dışı carisi</span></label>
+          <label className="field"><span><input type="checkbox" checked={isForeign} disabled={isResponsible(user)&&(!!editId||user.responsibilityScope==="FOREIGN")} onChange={e=>setIsForeign(e.target.checked)}/> Yurt dışı carisi</span></label>
           <p className="info-note">Bu sınıflandırma hesaplamaları değiştirmez. İşlem sırasında TL, EUR (avro) veya USD seçebilirsiniz.</p>
           <div className="form-grid">
             {isForeign&&<label className="field"><span>Ülke / bölge</span><input name="country" maxLength={80} value={country} onChange={e=>setCountry(e.target.value)} placeholder="Örn. Bulgaristan"/><small>Bilinmiyorsa boş bırakabilirsiniz.</small></label>}
@@ -882,7 +893,7 @@ function NewCustomer() {
             </label>
           </div>
         </div>
-        <div className="form-block"><h2>Cari türleri</h2><p className="info-note">Aynı firmaya birden fazla rol verebilirsiniz.</p><div className="tag-picker">{["CUSTOMER","DEALER","SUPPLIER"].map(value=>[value,customerTagLabels[value]]).map(([value,label])=><label key={value} className={tags.includes(value)?"selected":""}><input type="checkbox" checked={tags.includes(value)} onChange={e=>setTags(e.target.checked?[...tags,value]:tags.length>1?tags.filter(x=>x!==value):tags)}/><span>{label}</span></label>)}</div></div>
+        <div className="form-block"><h2>Cari türleri</h2><p className="info-note">Aynı firmaya birden fazla rol verebilirsiniz. Sorumluluk profillerinde tedarikçi sınıflandırmasını yönetici düzenler.</p><div className="tag-picker">{["CUSTOMER","DEALER","SUPPLIER"].map(value=>[value,customerTagLabels[value]]).map(([value,label])=><label key={value} className={tags.includes(value)?"selected":""}><input type="checkbox" checked={tags.includes(value)} disabled={isResponsible(user)&&value==="SUPPLIER"} onChange={e=>setTags(e.target.checked?[...tags,value]:tags.length>1?tags.filter(x=>x!==value):tags)}/><span>{label}</span></label>)}</div></div>
         {v ? (
           <div className="form-block">
             <h2>Cari kodu</h2>
@@ -1024,7 +1035,8 @@ function CustomerDetail({user}:{user:User}) {
       saleId: number;
       saleNumber: string;
       totalQuantity: number;
-      quantities?: {unit:string;quantity:number}[];
+      canManage?:boolean;
+  quantities?: {unit:string;quantity:number}[];
     }[];
   };
   type Ledger = {
@@ -1088,7 +1100,7 @@ function CustomerDetail({user}:{user:User}) {
   const overdueTry=overdueSchedules.reduce((sum,x)=>sum+remainingScheduleAmount(x)*x.exchangeRate,0);
   const receivedPayments=ledger.transactions.filter(isReceivedPayment);
   const lastReceipt=receivedPayments[0];
-  const canSeeLegacy=["ADMIN","ACCOUNTING","AUDITOR"].includes(user.role);
+  const canSeeLegacy=["ADMIN","ACCOUNTING","AUDITOR"].includes(user.role)||isResponsible(user);
   const openLegacy=()=>{setTab("legacy");document.getElementById("cari-detay-sekmeleri")?.scrollIntoView({behavior:"smooth"});};
   return (
     <>
@@ -1114,7 +1126,7 @@ function CustomerDetail({user}:{user:User}) {
             {canOpenModule(user,"INSTRUMENTS")&&<NavLink className="mini-btn" to={`/kiymetli-evrak?filtre=ALL&cariId=${c.id}`}>
               Kıymetli evrak
             </NavLink>}
-            {["ADMIN","ACCOUNTING"].includes(user.role) && c.active!==0 && <button type="button" className="mini-btn" onClick={openLegacy}>Eski dönem bakiyesi / evrakı</button>}
+            {canManageFinance(user) && c.active!==0 && <button type="button" className="mini-btn" onClick={openLegacy}>Eski dönem bakiyesi / evrakı</button>}
             {c.active!==0 && canCreateOrder(user) && <NavLink className="primary-btn" to={`/satislar/yeni?customerId=${c.id}`}>
               <Plus />
               Yeni sipariş
@@ -1123,7 +1135,7 @@ function CustomerDetail({user}:{user:User}) {
         }
       />
       {["ADMIN","SALES","ACCOUNTING"].includes(user.role)&&<section className="panel">
-        <label><input type="checkbox" checked={Boolean(c.isTest)} disabled={testSaving} onChange={e=>{setTestChange(e.target.checked);setTestError("");}}/> Test carisidir</label>
+        <label><input type="checkbox" checked={Boolean(c.isTest)} disabled={testSaving||isResponsible(user)} onChange={e=>{setTestChange(e.target.checked);setTestError("");}}/> Test carisidir</label>
         <p>Test carisinin geçmiş ve yeni işlemleri gerçek hesaplara ve raporlara dahil edilmez. Kayıtlar korunur.</p>
         {c.active===0&&<p>Bu cari pasiftir. Geçmiş kayıtları görüntülenebilir; yeni işlem için kullanılamaz.</p>}
         {testChange!==null&&<div role="alertdialog" aria-label="Test carisi durumu onayı"><p>{testChange?"Bu carinin tüm geçmiş ve yeni işlemleri gerçek hesaplardan çıkarılacak.":"Bu carinin tüm geçmiş ve yeni işlemleri gerçek hesaplara dahil edilecek."} Emin misiniz?</p><button className="mini-btn" disabled={testSaving} onClick={()=>setTestChange(null)}>Vazgeç</button><button className="primary-btn" disabled={testSaving} onClick={async()=>{setTestSaving(true);setTestError("");try{await api(`/customers/${id}/test-status`,{method:"PUT",body:JSON.stringify({isTest:testChange})});setTestChange(null);setDetailReload(x=>x+1);}catch(error){setTestError((error as Error).message);}finally{setTestSaving(false);}}}>{testSaving?"Kaydediliyor…":"Evet, uygula"}</button></div>}
@@ -1168,7 +1180,7 @@ function CustomerDetail({user}:{user:User}) {
         <div><span className="eyebrow">BAĞLANTI AVANSI</span><h2>Avans ve siparişten düşme</h2><p>Önceden alınan ödeme cariye işlenir. Mevcut borçlardan sonra kalan tutarı makine veya yedek parça siparişinde kullanabilirsiniz.</p></div>
         <div className="advance-balance"><span>Kullanılabilir cari avansı</span><strong>{money(Math.max(0,-c.balance))}</strong><small>Net cari alacak bakiyesi · TL</small></div>
         <div className="head-actions">{user.permissions?.includes("RECEIPTS")&&<NavLink className="primary-btn" to={`/avanslar?customerId=${c.id}`}><Plus/>Avans gir / hareketleri gör</NavLink>}{canCreateOrder(user)&&c.active!==0&&<><NavLink className="mini-btn" to={`/satislar/yeni?customerId=${c.id}`}>Makine siparişinde kullan</NavLink><NavLink className="mini-btn" to={`/yedek-parcalar/yeni?customerId=${c.id}`}>Parça siparişinde kullan</NavLink></>}</div>
-        <small>Avans düşümü sipariş formundaki “Cari avansından kullanılacak tutar” alanından yapılır; sipariş onaylandığında bakiyeye yansır. Avans girişini muhasebe veya yönetici yapabilir.</small>
+        <small>Avans kullanımı siparişin kayıtlı işleyişine göre kayıtta veya yönetici onayında gerçekleşir. Avans girişini yetkili sorumlu, muhasebe veya yönetici yapabilir.</small>
       </section>
       <div className="detail-tabs" id="cari-detay-sekmeleri">
         {[
@@ -1225,7 +1237,7 @@ function CustomerDetail({user}:{user:User}) {
         </div>
       )}
       {tab === "legacy" && canSeeLegacy && (
-        <LegacyPeriod key={`legacy-${c.id}`} customerId={c.id} canEdit={["ADMIN","ACCOUNTING"].includes(user.role)} onChanged={()=>setDetailReload(x=>x+1)} renderStatus={(status)=><Status value={status}/>} />
+        <LegacyPeriod key={`legacy-${c.id}`} customerId={c.id} canEdit={canManageFinance(user)} onChanged={()=>setDetailReload(x=>x+1)} renderStatus={(status)=><Status value={status}/>} />
       )}
       {tab === "sales" && (
         <section className="panel">
@@ -1389,7 +1401,7 @@ function Sales({ user }: { user: User }) {
           )
         }
       />
-      <ScreenGuide title="Siparişin hangi aşamada olduğunu kontrol edin." steps={["Sipariş numarasına tıklayarak ürün ve ödeme detayını açın.","Taslak sipariş hazırsa Onaya gönder düğmesine basın.","Onaylanan sipariş için sevkiyat ve tahsilat ekranlarından devam edin."]}/>
+      <ScreenGuide title="Siparişin hangi aşamada olduğunu kontrol edin." steps={["Sipariş numarasına tıklayarak ürün ve ödeme detayını açın.","Onay gerektiren taslağı onaya gönderin. Yeni yurt dışı ve yedek parça siparişleri kayıtta kesinleşir.","Onaylanan sipariş için sevkiyat ve tahsilat ekranlarından devam edin."]}/>
       {message && <Toast text={message} close={() => setMessage("")} />}
       <SavedViews userId={user.id}/>
       {!!recordFilters.toString()&&<p className="info-note">İlişkili kayıt filtresi açık: yalnızca seçilen ürün veya carinin siparişleri gösterilir. Sipariş tutarları bütün kalemleri kapsar.</p>}
@@ -1441,6 +1453,7 @@ function SaleTable({
             <th>Tutar</th>
             <th>Oluşturan</th>
             <th>Durum</th>
+            <th>Sevkiyat</th>
             <th>Belge</th>
             {action && <th />}
           </tr>
@@ -1462,16 +1475,18 @@ function SaleTable({
                 </td>
                 <td>{s.createdBy}</td>
                 <td>
-                  <RecordLink kind="sale" id={s.id}><Status value={s.status} /></RecordLink>
+                  <RecordLink kind="sale" id={s.id}><Status value={s.status} label={s.status==="APPROVED"&&s.approvalRequired===0?"Kesinleşti":undefined} /></RecordLink>
                 </td>
                 <td>
+                  {s.fulfillmentStatus&&user.permissions?.includes("SHIPMENTS")?<NavLink className="mini-btn" to={`/sevkiyatlar?saleId=${s.id}`}>{{DELIVERED:"Teslim edildi",PARTIAL:"Kısmen teslim edildi",PLANNED:"Sevk planlandı",NOT_SHIPPED:"Sevk edilmedi"}[s.fulfillmentStatus]}</NavLink>:s.fulfillmentStatus?<span>{{DELIVERED:"Teslim edildi",PARTIAL:"Kısmen teslim edildi",PLANNED:"Sevk planlandı",NOT_SHIPPED:"Sevk edilmedi"}[s.fulfillmentStatus]}</span>:"—"}
+                </td><td>
                   {user.permissions?.includes("SALES")&&<NavLink className="mini-btn doc-link" to={`/satislar/${s.id}/yazdir`} title="Sipariş formunu yazdır veya PDF olarak kaydet"><Printer />PDF</NavLink>}
                 </td>
                 {action && (
                   <td>
-                    {["DRAFT", "REVISION_REQUESTED"].includes(s.status) && (
+                    {s.canManage!==false&&["DRAFT", "REVISION_REQUESTED"].includes(s.status) && (
                       <><NavLink className="mini-btn" to={`/satislar/${s.id}/duzenle`}>Düzenle</NavLink><button className="mini-btn" onClick={() => action(s.id)}>
-                        Onaya gönder
+                        {s.orderKind==="SPARE_PART"?"Siparişi kesinleştir":"Onaya gönder"}
                       </button></>
                     )}
                   </td>
@@ -1480,7 +1495,7 @@ function SaleTable({
             ))
           ) : (
             <tr>
-              <td colSpan={7}>
+              <td colSpan={action?8:7}>
                 <EmptyInline text={emptyText} />
               </td>
             </tr>
@@ -1497,12 +1512,13 @@ function SaleDetail({user}:{user:User}){
   if(!data)return <ListLoadStatus loading={loading} error={error} onRetry={load}/>;
   const s=data.sale;
   const method=`${paymentTypeLabel(s.paymentMethod)}${s.paymentMethod==="CREDIT_CARD"&&s.cardInstallments&&s.cardInstallments>1?` · ${s.cardInstallments} taksit`:""}`;
-  return <><PageHead eyebrow={`${s.customerCode} · ${s.number}`} title={<RecordLink kind="customer" id={s.customerId}>{s.customerName}</RecordLink>} description={`Sipariş tarihi ${dateOnly(s.orderDate || s.createdAt.slice(0, 10))} · ${s.createdBy} tarafından ${formatDate(s.createdAt)} tarihinde girildi.`} action={<div className="head-actions">{["ADMIN","SALES"].includes(user.role)&&(user.role==="ADMIN"||user.permissions?.includes("SALES"))&&<NavLink className="mini-btn" to={`/satislar/yeni?kopya=${s.id}`}>Bu siparişten yeni taslak</NavLink>}{user.permissions?.includes("RECEIPTS")&&<NavLink className="mini-btn" to={`/tahsilatlar?customerId=${s.customerId}`}>Tahsilatlar</NavLink>}{canCreateShipment(user)&&["APPROVED","COMPLETED"].includes(s.status)&&<NavLink className="mini-btn" to={`/sevkiyatlar/yeni?saleId=${s.id}`}>Sevkiyat hazırla</NavLink>}{canOpenModule(user,"SALES")&&<NavLink className="primary-btn" to={`/satislar/${s.id}/yazdir`}><Printer/>Sipariş PDF</NavLink>}</div>}/>
+  return <><PageHead eyebrow={`${s.customerCode} · ${s.number}`} title={<RecordLink kind="customer" id={s.customerId}>{s.customerName}</RecordLink>} description={`Sipariş tarihi ${dateOnly(s.orderDate || s.createdAt.slice(0, 10))} · ${s.createdBy} tarafından ${formatDate(s.createdAt)} tarihinde girildi.`} action={<div className="head-actions">{["ADMIN","SALES"].includes(user.role)&&(user.role==="ADMIN"||user.permissions?.includes("SALES"))&&<NavLink className="mini-btn" to={`/satislar/yeni?kopya=${s.id}`}>Bu siparişten yeni taslak</NavLink>}{user.permissions?.includes("RECEIPTS")&&<NavLink className="mini-btn" to={`/tahsilatlar?customerId=${s.customerId}`}>Tahsilatlar</NavLink>}{canCreateShipment(user)&&(!isResponsible(user)||s.responsibleUserId===user.id)&&["APPROVED","COMPLETED"].includes(s.status)&&<NavLink className="mini-btn" to={`/sevkiyatlar/yeni?saleId=${s.id}`}>Sevkiyat hazırla</NavLink>}{canOpenModule(user,"SALES")&&<NavLink className="primary-btn" to={`/satislar/${s.id}/yazdir`}><Printer/>Sipariş PDF</NavLink>}</div>}/>
     {message&&<Toast text={message} close={()=>setMessage("")}/>}
-    <div className="sale-detail-grid"><section className="panel"><PanelTitle title="Satılan ürünler"/><div className="table-wrap"><table><thead><tr><th>Ürün</th><th>Miktar</th><th>Birim fiyat (KDV dahil)</th><th>KDV</th><th>Satır toplamı</th></tr></thead><tbody>{data.items.map(x=><tr key={x.id}><td><b><RecordLink kind="product" id={x.productId}>{x.name}</RecordLink></b><small>{[x.model,x.code].filter(Boolean).join(" · ")}</small></td><td>{x.quantity} {x.unit}{x.shippedQuantity>0&&<small>{x.shippedQuantity} sevk edildi{x.returnedQuantity>0?` · ${x.returnedQuantity} iade`:""}</small>}</td><td>{money(x.lineTotal/x.quantity,s.currency)}</td><td>%{x.vatRate}</td><td className="amount">{money(x.lineTotal,s.currency)}</td></tr>)}</tbody></table></div></section><aside className="panel sale-financial-summary"><PanelTitle title="Finansal özet"/><p><span>Ara toplam (KDV hariç)</span><b>{money(s.subtotal,s.currency)}</b></p><p><span>KDV</span><b>{money(s.vatTotal,s.currency)}</b></p><p className="grand"><span>Genel toplam</span><b>{money(s.grandTotal,s.currency)}</b></p><p><span>Yeni peşinat</span><b>{money(s.downPayment,s.currency)}</b></p><p><span>Cari avansından mahsup</span><b>{money(s.advanceAmount,s.currency)}</b></p>{data.returns.length>0&&<p><span>İade edilen</span><b>− {money(data.returns.reduce((sum,r)=>sum+r.grandTotal,0),s.currency)}</b></p>}<p><span>Sipariş notu</span><b>{s.note||"—"}</b></p><p><span>Ödeme şekli</span><b>{method}</b></p><p><span>Onay yetkilisi</span><b>{s.approvalAssignee||"Belirlenmedi"}</b></p><Status value={s.status}/></aside></div>
+    <div className="sale-detail-grid"><section className="panel"><PanelTitle title="Satılan ürünler"/><div className="table-wrap"><table><thead><tr><th>Ürün</th><th>Miktar</th><th>Birim fiyat (KDV dahil)</th><th>KDV</th><th>Satır toplamı</th></tr></thead><tbody>{data.items.map(x=><tr key={x.id}><td><b><RecordLink kind="product" id={x.productId}>{x.name}</RecordLink></b><small>{[x.model,x.code].filter(Boolean).join(" · ")}</small></td><td>{x.quantity} {x.unit}{x.shippedQuantity>0&&<small>{x.shippedQuantity} sevk edildi{x.returnedQuantity>0?` · ${x.returnedQuantity} iade`:""}</small>}</td><td>{money(x.lineTotal/x.quantity,s.currency)}</td><td>%{x.vatRate}</td><td className="amount">{money(x.lineTotal,s.currency)}</td></tr>)}</tbody></table></div></section><aside className="panel sale-financial-summary"><PanelTitle title="Finansal özet"/><p><span>Ara toplam (KDV hariç)</span><b>{money(s.subtotal,s.currency)}</b></p><p><span>KDV</span><b>{money(s.vatTotal,s.currency)}</b></p><p className="grand"><span>Genel toplam</span><b>{money(s.grandTotal,s.currency)}</b></p><p><span>Yeni peşinat</span><b>{money(s.downPayment,s.currency)}</b></p><p><span>Cari avansından mahsup</span><b>{money(s.advanceAmount,s.currency)}</b></p>{s.advanceAmount>0&&<p><span>TL bakiyeden kullanılan · kayıtlı kur {s.exchangeRate}</span><b>{money(s.advanceAppliedTry??s.advanceAmount*s.exchangeRate)}</b></p>}{data.returns.length>0&&<p><span>İade edilen</span><b>− {money(data.returns.reduce((sum,r)=>sum+r.grandTotal,0),s.currency)}</b></p>}<p><span>Sipariş notu</span><b>{s.note||"—"}</b></p><p><span>Ödeme şekli</span><b>{method}</b></p><p><span>{s.approvalRequired===0?"İşlem akışı":"Onay yetkilisi"}</span><b>{s.approvalRequired===0?"Onay gerektirmez · sipariş kaydında sabit":"Yönetici onayı · "+(s.approvalAssignee||"Belirlenmedi")}</b></p><Status value={s.status} label={s.status==="APPROVED"&&s.approvalRequired===0?"Kesinleşti":undefined}/></aside></div>
     <section className="panel sale-schedule"><div className="panel-title"><h2>Ödeme ve vade planı</h2>{data.schedule.some(x=>x.instrumentId)&&user.permissions?.includes("INSTRUMENTS")&&<NavLink to={`/kiymetli-evrak?filtre=ALL&siparis=${encodeURIComponent(s.number)}`}>Bu siparişin çek / senetleri <ChevronRight/></NavLink>}</div>{data.schedule.length?<div className="compact-list">{data.schedule.map(x=><div key={x.sequenceNo}><span><b>{x.sequenceNo===0?"Peşinat":`${data.schedule.filter(y=>y.sequenceNo>0&&y.sequenceNo<=x.sequenceNo).length}. ödeme`} · {paymentTypeLabel(x.paymentType)}</b><small>{dateOnly(x.dueDate)}{x.instrumentNumber?` · ${x.instrumentNumber}${x.instrumentStatus==="PLANNED"?" · teslim alınmadı":""}`:""}</small></span><strong>{money(x.amount,x.currency)}<small>{x.paidAmount?`${money(x.paidAmount,x.currency)} ödendi`:"Ödeme bekleniyor"}</small></strong><Status value={x.status}/></div>)}</div>:<p className="info-note pad">{s.paymentMethod==="CREDIT_CARD"?"Kredi kartıyla tahsil edilir; vade planı oluşmaz.":s.paymentMethod==="CASH"?"Peşin tahsil edilir; vade planı oluşmaz.":"Vade planı yok."}</p>}</section>
-    <SaleAmendPanel data={data} canAmend={user.role==="ADMIN"} onDone={(text)=>{setMessage(text);load();}}/>
-    <SaleReturnPanel data={data} canReturn={user.role==="ADMIN"} onDone={(text)=>{setMessage(text);load();}}/>
+    <SaleResponsibility saleId={s.id} canTransfer={user.role==="ADMIN"||(isResponsible(user)&&s.responsibleUserId===user.id)} onSaved={(text)=>{setMessage(text);load();}}/>
+    <SaleAmendPanel data={data} canAmend={user.role==="ADMIN"||(isResponsible(user)&&s.responsibleUserId===user.id)} onDone={(text)=>{setMessage(text);load();}}/>
+    <SaleReturnPanel data={data} canReturn={user.role==="ADMIN"||(isResponsible(user)&&s.responsibleUserId===user.id)} onDone={(text)=>{setMessage(text);load();}}/>
   </>;
 }
 
@@ -1530,7 +1546,7 @@ function SpareParts({user}:{user:User}) {
   const canWrite=["SALES","ADMIN"].includes(user.role);
   const submit=async(id:number)=>{try{await api(`/sales/${id}/submit`,{method:"POST"});await load();}catch(e){setError((e as Error).message);}};
   const save=async(e:FormEvent)=>{e.preventDefault();setBusy(true);setError("");try{await api("/products/parts",{method:"POST",body:JSON.stringify(part)});setShowForm(false);setPart({...part,code:"",name:""});await load();}catch(e){setError((e as Error).message);}finally{setBusy(false);}};
-  return <><PageHead eyebrow="PARÇA VE SİPARİŞ" title="Yedek Parçalar" description="Cari siparişlerini oluşturun, onaya gönderin ve sevkiyat akışında takip edin." action={canWrite?<NavLink className="primary-btn" to="/yedek-parcalar/yeni"><Plus/>Yeni parça siparişi</NavLink>:undefined}/>
+  return <><PageHead eyebrow="PARÇA VE SİPARİŞ" title="Yedek Parçalar" description="Yedek parça siparişlerini onay beklemeden kaydedin ve sevkiyat akışında takip edin." action={canWrite?<NavLink className="primary-btn" to="/yedek-parcalar/yeni"><Plus/>Yeni parça siparişi</NavLink>:undefined}/>
     <div className="receipt-context general"><b>Parça kataloğu ve yerel kayıtlar</b><span>PDF katalogları makine ve aksam bazında kullanılabilir. Bayi/perakende fiyatları bilgi amaçlıdır; satış fiyatını siparişte KDV dahil elle girin.</span></div>
     {error&&<div className="error-box">{error}</div>}
     {user.role==="ADMIN"&&<PartsCatalogImport onImported={()=>load()}/>}
@@ -1551,7 +1567,7 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
   const [productSubgroup,setProductSubgroup]=useState("");
   const [searchParams]=useSearchParams();
   const copyId=Number(searchParams.get("kopya"))||0;
-  const [orderKind,setOrderKind]=useState(spare?"SPARE_PART":"MACHINE");
+  const [orderKind,setOrderKind]=useState(spare||user.responsibilityScope==="SPARE_PART"?"SPARE_PART":"MACHINE");
   const [newPerson,setNewPerson]=useState(false);
   const [advanceAmount,setAdvanceAmount]=useState(0);
   const [note,setNote]=useState("");
@@ -1571,6 +1587,9 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
   const [assignees,setAssignees]=useState<Assignee[]>([]);
   const [formName,setFormName]=useState("");
   const [approvalAssigneeId,setApprovalAssigneeId]=useState(0);
+  const [savedApprovalRequired,setSavedApprovalRequired]=useState<number|null>(null);
+  const [immediateShipment,setImmediateShipment]=useState(false);
+  const [recipientName,setRecipientName]=useState("");
   const [customerId, setCustomerId] = useState(()=>Number(searchParams.get("customerId"))||0);
   const [lines, setStoredLines] = useState<
     { productId: number; quantity: number; unitPrice: number; vatRate: number }[]
@@ -1608,7 +1627,7 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
   const [customVat, setCustomVat] = useState(spare ? 20 : 10);
   const [customBusy, setCustomBusy] = useState(false);
   // Siparişle birlikte gelen fazla ödeme: avans olarak cariye işlenir, sipariş için kullanılabilir.
-  const canTakeAdvance = ["ADMIN", "ACCOUNTING"].includes(user.role) && !!user.permissions?.includes("RECEIPTS");
+  const canTakeAdvance = canManageFinance(user) && !!user.permissions?.includes("RECEIPTS");
   const [advanceFormOpen, setAdvanceFormOpen] = useState(false);
   const [advanceForm, setAdvanceForm] = useState({ amount: 0, method: "BANK_TRANSFER", date: istanbulToday(), reference: "" });
   const [advanceBusy, setAdvanceBusy] = useState(false);
@@ -1628,7 +1647,7 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
       setProducts(p);
       setConfig(conf);
       setAssignees(approvers);setApprovalAssigneeId(approvers[0]?.id||0);
-      if(editId||copyId) return api<{sale:{formName?:string|null;customerId:number;status:string;paymentMethod:string;cardInstallments?:number|null;downPayment:number;advanceAmount:number;currency:string;exchangeRate:number;approvalAssigneeId:number;instrumentType:string;orderKind:string;note:string};items:{productId:number;code:string;name:string;unit:string;partCategory:string;isCustom?:number;quantity:number;unitPrice:number;vatRate:number;lineTotal:number}[];schedule:{sequenceNo:number;paymentType:string;dueDate:string;amount:number}[]}&{sale:{orderDate?:string;createdAt:string}}>(`/sales/${editId||copyId}/detail`,{signal:controller.signal}).then(d=>{
+      if(editId||copyId) return api<{sale:{approvalRequired?:number;formName?:string|null;customerId:number;status:string;paymentMethod:string;cardInstallments?:number|null;downPayment:number;advanceAmount:number;currency:string;exchangeRate:number;approvalAssigneeId:number;instrumentType:string;orderKind:string;note:string};items:{productId:number;code:string;name:string;unit:string;partCategory:string;isCustom?:number;quantity:number;unitPrice:number;vatRate:number;lineTotal:number}[];schedule:{sequenceNo:number;paymentType:string;dueDate:string;amount:number}[]}&{sale:{orderDate?:string;createdAt:string}}>(`/sales/${editId||copyId}/detail`,{signal:controller.signal}).then(d=>{
         if(controller.signal.aborted)return;
         if(editId&&!["DRAFT","REVISION_REQUESTED"].includes(d.sale.status)) throw new Error("Bu sipariş düzenlenemez.");
         // Katalog dışı ürünler katalog listesinde yoktur; siparişteki bilgiden yeniden kurulur.
@@ -1640,7 +1659,7 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
           setCustomerId(copy.customerId);setOrderKind(copy.orderKind);setCurrency(copy.currency);setExchangeRate(copy.exchangeRate);setStoredLines(copy.lines);setOrderDate(copy.orderDate);setFormName("");setDown(0);setAdvanceAmount(0);setPayment("TERM");setNote("");setManualPlanAmount(false);setPaymentSchedule([{dueDate:addDaysTo(copy.orderDate,30),amount:0}]);setSplitRows([]);setInstrumentCount(1);setTermInstallmentCount(1);setCardInstallments(1);
           return;
         }
-        setFormName(d.sale.formName||"");setCustomerId(d.sale.customerId);setOrderDate(d.sale.orderDate||d.sale.createdAt.slice(0,10));setPayment(d.sale.paymentMethod);setCardInstallments(d.sale.cardInstallments||1);setDown(d.sale.downPayment);setAdvanceAmount(d.sale.advanceAmount);setCurrency(d.sale.currency);setExchangeRate(d.sale.exchangeRate);setApprovalAssigneeId(approvers.some(x=>x.id===d.sale.approvalAssigneeId)?d.sale.approvalAssigneeId:approvers[0]?.id||0);setInstrumentType(d.sale.instrumentType||"CHECK");setOrderKind(d.sale.orderKind);setNote(d.sale.note||"");
+        setSavedApprovalRequired(d.sale.approvalRequired??1);setFormName(d.sale.formName||"");setCustomerId(d.sale.customerId);setOrderDate(d.sale.orderDate||d.sale.createdAt.slice(0,10));setPayment(d.sale.paymentMethod);setCardInstallments(d.sale.cardInstallments||1);setDown(d.sale.downPayment);setAdvanceAmount(d.sale.advanceAmount);setCurrency(d.sale.currency);setExchangeRate(d.sale.exchangeRate);setApprovalAssigneeId(approvers.some(x=>x.id===d.sale.approvalAssigneeId)?d.sale.approvalAssigneeId:approvers[0]?.id||0);setInstrumentType(d.sale.instrumentType||"CHECK");setOrderKind(d.sale.orderKind);setNote(d.sale.note||"");
         // Formda fiyat KDV dahil gösterilir: satır toplamı / miktar.
         setStoredLines(d.items.map(({productId,quantity,vatRate,lineTotal})=>({productId,quantity,unitPrice:Number((lineTotal/quantity).toFixed(2)),vatRate:normalizeVat(vatRate)})));
         setSplitRows(d.schedule.filter(x=>x.sequenceNo>0).map(x=>({paymentType:x.paymentType,dueDate:x.dueDate,amount:x.amount})));
@@ -1664,6 +1683,9 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
   const pickerPage=Math.min(productPage,Math.max(1,Math.ceil(matchingProducts.length/8)));
   const pickerProducts=matchingProducts.slice((pickerPage-1)*8,pickerPage*8);
   const customer = customers.find((c) => c.id === customerId);
+  const directOrder=editId&&savedApprovalRequired!==null?savedApprovalRequired===0:orderKind==="SPARE_PART"||user.responsibilityScope==="FOREIGN"||Boolean(customer?.isForeign);
+  const postingMoment=directOrder?"kaydedildiğinde":"onaylandığında";
+  const afterPosting=directOrder?"Kayıt sonrası":"Onay sonrası";
   const detail = lines
     .map((l) => ({
       ...l,
@@ -1825,11 +1847,12 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
   const unusedAdvance = Math.max(0,availableAdvance-advanceAmount*exchangeRate);
   const canCoverShortfall = exchangeRate>0 && Number((shortfall*exchangeRate).toFixed(2))<=Number(unusedAdvance.toFixed(2));
   const saveIssues=[
+    directOrder&&orderKind==="SPARE_PART"&&immediateShipment&&recipientName.trim().length<2?"Teslim alan kişiyi girin":"",
     !customerId?"Bir müşteri seçin":"",
     !formName.trim()?"Formda yer alacak ad soyadı girin":"",
     !lines.length?"En az bir ürün ekleyin":"",
     lines.some(row=>row.quantity<=0||row.unitPrice<=0)?"Ürün miktarı ve fiyatı sıfırdan büyük olmalı":"",
-    !approvalAssigneeId?"Onay yetkilisini seçin":"",
+    !directOrder&&!approvalAssigneeId?"Onay yetkilisini seçin":"",
     invalidAdvance?"Kullanılacak avansı düzeltin":"",
     !Number.isFinite(exchangeRate)||exchangeRate<=0?"Geçerli bir işlem kuru girin":"",
     hasIncompleteSplitPayment(payment,fullyFromAdvance,splitRows)?"Ödeme yöntemlerinin tarih ve tutarlarını tamamlayın":"",
@@ -1854,6 +1877,8 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
         body: JSON.stringify({
           customerId,
           orderKind,
+          immediateShipment:directOrder&&orderKind==="SPARE_PART"&&immediateShipment,
+          recipientName:directOrder&&orderKind==="SPARE_PART"&&immediateShipment?recipientName.trim():undefined,
           advanceAmount,
           paymentMethod: fullyFromAdvance ? "TERM" : payment,
           cardInstallments: !fullyFromAdvance && payment === "CREDIT_CARD" ? cardInstallments : undefined,
@@ -1865,7 +1890,7 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
           currency,
           exchangeRate,
           formName:formName.trim(),
-          approvalAssigneeId:approvalAssigneeId||undefined,
+          approvalAssigneeId:directOrder?undefined:approvalAssigneeId||undefined,
           termInstallmentCount,
           instrumentType: !fullyFromAdvance && ["CHECK", "MIXED"].includes(payment)
             ? instrumentType
@@ -1894,7 +1919,7 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
       {shortfallPrompt && <div className="overpayment-backdrop"><section className="overpayment-dialog" role="alertdialog" aria-modal="true" aria-labelledby="shortfall-title" onKeyDown={e=>{if(e.key==="Escape")setShortfallPrompt(false);if(e.key==="Tab"){const nodes=e.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled)');const first=nodes[0],last=nodes[nodes.length-1];if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}}}>
         <span className="eyebrow">EKSİK ÖDEME / ÖDEME PLANI</span><h2 id="shortfall-title">Kalan tutarı nasıl karşılayalım?</h2>
         <div className="overpayment-summary"><span>Sipariş tutarı <b>{money(total,currency)}</b></span><span>Girilen ödeme / avans ve plan <b>{money(total-shortfall,currency)}</b></span><span>Eksik tutar <b>{money(shortfall,currency)}</b></span><span>Kullanılmamış cari avansı <b>{money(unusedAdvance)}</b></span></div>
-        <p>Ödeme planı tahsilat değildir. Seçiminiz siparişle birlikte yönetici onayına sunulur.</p>
+        <p>Ödeme planı tahsilat değildir. {directOrder?"Seçiminiz sipariş kaydedildiğinde uygulanır.":"Seçiminiz siparişle birlikte yönetici onayına sunulur."}</p>
         <div className="shortfall-options">
           <label><input type="radio" name="shortfall-choice" disabled={!canCoverShortfall} checked={shortfallChoice==="USE_ADVANCE"} onChange={()=>{setShortfallChoice("USE_ADVANCE");setShortfallAccepted(false);}}/><span><b>{money(shortfall,currency)} mevcut avanstan düşülsün</b><small>{canCoverShortfall?`Avanstan ${money(shortfall*exchangeRate)} karşılanacak; tahmini kalan kullanılmamış avans ${money(Math.max(0,unusedAdvance-shortfall*exchangeRate))}.`:"Bu farkı kapatacak yeterli kullanılabilir avans yok."}</small></span></label>
           <label><input type="radio" name="shortfall-choice" checked={shortfallChoice==="OPEN_ACCOUNT"} onChange={()=>{setShortfallChoice("OPEN_ACCOUNT");setShortfallAccepted(false);}}/><span><b>{money(shortfall,currency)} açık cari borcu olarak kalsın</b><small>Bu kısma vade veya evrak eklenmez. Mevcut cari bakiyesiyle mahsuplaşır; alacak/avans oluşturmaz.</small></span></label>
@@ -1906,7 +1931,7 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
         <span className="eyebrow">FAZLA ÖDEME TESPİT EDİLDİ</span><h2 id="overpayment-title">Fazla tutarı ne yapalım?</h2>
         <div className="overpayment-summary"><span>Sipariş tutarı <b>{money(total,currency)}</b></span><span>Ödeme / avans ve plan toplamı <b>{money(total+overpayment,currency)}</b></span><span>Fazla tutar <b>{money(overpayment,currency)}</b></span></div>
         <p id="overpayment-description">Siparişin ürün toplamı değişmez. Fazla tutar cariye alacak olarak izlenir; mevcut borçlardan sonra kalan alacak sonraki siparişlerde avans olarak kullanılabilir.</p>
-        <p className="info-note">Peşinat sipariş onayında tahsil edilmiş sayılır. Vadeli ödeme ve çek/senet planları henüz tahsilat değildir; yalnızca planlanan tutar için şimdiden avans oluşturulmaz.</p>
+        <p className="info-note">Peşinat sipariş {postingMoment} tahsil edilmiş sayılır. Vadeli ödeme ve çek/senet planları henüz tahsilat değildir; yalnızca planlanan tutar için şimdiden avans oluşturulmaz.</p>
         <div className="head-actions"><button type="button" autoFocus className="mini-btn" onClick={()=>setOverpaymentPrompt(false)}>Tutarı düzeltmeye dön</button><button type="button" className="primary-btn" disabled={busy} onClick={()=>void save(undefined,true)}>Fazlayı cari alacak / avans olarak kabul et ve kaydet</button></div>
       </section></div>}
       <PageHead
@@ -1914,8 +1939,8 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
         title={editId ? "Sipariş formunu düzenle" : orderKind==="SPARE_PART" ? "Yedek parça siparişi oluştur" : "Ana mamul siparişi oluştur"}
         description="Müşteriyi ve ürünleri seçin; sipariş fiyatını ve esnek vade planını belirleyin."
       />
-      <ScreenGuide title="Siparişi müşteri, ürün ve ödeme sırasıyla hazırlayın." steps={["Müşteriyi seçip bakiye ve risk bilgisini kontrol edin.","Ürünleri ekleyin; miktar, birim fiyat ve KDV oranını doğrulayın.","Peşinat ile vade planını düzenleyip doğru yetkiliye gönderilecek taslağı oluşturun."]} note="Eksik veya fazla ödeme varsa kaydederken nasıl izleneceği sorulur. Her vade tarihi ve tutarı ayrı ayrı değiştirilebilir."/>
-      {!!copyId&&!editId&&<p className="info-note" role="status">Yeni bir sipariş taslağı hazırlıyorsunuz. Yalnızca müşteri ve ürünler alındı; önceki tahsilat, avans, vade, onay ve sevkiyatlar taşınmadı. Fiyatları ve kuru kontrol edip formda yer alacak ismi ve yeni ödeme planını girin.</p>}
+      <ScreenGuide title="Siparişi müşteri, ürün ve ödeme sırasıyla hazırlayın." steps={["Müşteriyi seçip bakiye ve risk bilgisini kontrol edin.","Ürünleri ekleyin; miktar, birim fiyat ve KDV oranını doğrulayın.",directOrder?"Ödemeyi düzenleyip siparişi kaydedin; elden teslimse Hemen sevk et seçeneğini işaretleyin.":"Peşinat ile vade planını düzenleyip doğru yetkiliye gönderilecek taslağı oluşturun."]} note="Eksik veya fazla ödeme varsa kaydederken nasıl izleneceği sorulur. Her vade tarihi ve tutarı ayrı ayrı değiştirilebilir."/>
+      {!!copyId&&!editId&&<p className="info-note" role="status">Yeni bir sipariş hazırlıyorsunuz. Yalnızca müşteri ve ürünler alındı; önceki tahsilat, avans, vade, onay ve sevkiyatlar taşınmadı. Fiyatları ve kuru kontrol edip formda yer alacak ismi ve yeni ödeme planını girin.</p>}
       <div className="stepper">
         <span className="active">
           1 <b>Müşteri</b>
@@ -1964,7 +1989,7 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
                 <span>Sipariş tarihi</span>
                 <input type="date" required max={today} min="2000-01-01" value={orderDate} onChange={(e) => changeOrderDate(e.target.value)} />
                 {orderDate < today
-                  ? <small className="warn-text">Geçmiş tarihli sipariş: onaylandığında cari borç, peşinat ve peşin/kart tahsilatı bu tarihle işlenir. Vade planı tarihle birlikte kaydırıldı; kontrol edin. Dövizli siparişte o günün kurunu girin.</small>
+                  ? <small className="warn-text">Geçmiş tarihli sipariş: {postingMoment} cari borç, peşinat ve peşin/kart tahsilatı bu tarihle işlenir. Vade planı tarihle birlikte kaydırıldı; kontrol edin. Dövizli siparişte o günün kurunu girin.</small>
                   : <small>Eski bir siparişi giriyorsanız gerçek sipariş tarihini seçin.</small>}
               </label>
               {customer && <UnbackedReceivableNotice balance={customer.balance} />}
@@ -1976,7 +2001,7 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
             <div className="section-content">
               <h2>Sipariş türü ve ürün seçimi</h2>
               <div className="choice-grid" role="group" aria-label="Sipariş türü">
-                {([["MACHINE","Ana mamul"],["SPARE_PART","Yedek parça"]] as const).map(([kind,label])=><label key={kind} className={orderKind===kind?"selected":""}><input type="radio" name="orderKind" value={kind} checked={orderKind===kind} disabled={lines.length>0&&orderKind!==kind} onChange={()=>{setOrderKind(kind);setProductSearch("");setProductGroup("");setProductSubgroup("");setProductPage(1);setAdvanceAmount(0);setDown(0);setPaymentSchedule([{dueDate:addDaysTo(orderDate,30),amount:0}]);setInstrumentCount(1);setTermInstallmentCount(1);}}/><span>{label}</span><CheckCircle2/></label>)}
+                {([["MACHINE","Ana mamul"],["SPARE_PART","Yedek parça"]] as const).map(([kind,label])=><label key={kind} className={orderKind===kind?"selected":""}><input type="radio" name="orderKind" value={kind} checked={orderKind===kind} disabled={(lines.length>0&&orderKind!==kind)||(user.responsibilityScope==="SPARE_PART"&&kind==="MACHINE")} onChange={()=>{setOrderKind(kind);setProductSearch("");setProductGroup("");setProductSubgroup("");setProductPage(1);setAdvanceAmount(0);setDown(0);setPaymentSchedule([{dueDate:addDaysTo(orderDate,30),amount:0}]);setInstrumentCount(1);setTermInstallmentCount(1);}}/><span>{label}</span><CheckCircle2/></label>)}
               </div>
               <p>{orderKind==="MACHINE"?"Önce ürün ailesini, ardından satılacak modeli seçin. Ana mamul fiyatı siparişte elle girilir.":"Yedek parçalar: standart parça, hazır parça, yarı mamul ve diğer parçalar."} <b>Fiyatı KDV dahil yazın</b>; KDV (%0, %10 veya %20) tutarın içinden ayrılır, üzerine eklenmez.{lines.length>0&&" Sipariş türünü değiştirmek için önce eklenen ürünleri kaldırın."}</p>
               {orderKind==="MACHINE"&&<><div className="machine-groups" role="group" aria-label="Ürün ailesi">{machineGroups.map(group=><button type="button" className={activeProductGroup===group&&!normalizedProductSearch?"active":""} onClick={()=>{setProductGroup(group);setProductSubgroup("");setProductSearch("");setProductPage(1);}} key={group}>{group}<small>{products.filter(p=>p.partCategory==="MACHINE"&&p.productGroup===group).length} model</small></button>)}</div>{machineSubgroups.length>0&&<div className="machine-subgroups" role="group" aria-label={`${activeProductGroup} alt grupları`}><b>Römork alt grubu</b><div>{machineSubgroups.map(subgroup=><button type="button" className={activeProductSubgroup===subgroup&&!normalizedProductSearch?"active":""} onClick={()=>{setProductSubgroup(subgroup);setProductSearch("");setProductPage(1);}} key={subgroup}>{subgroup}<small>{products.filter(p=>p.productSubgroup===subgroup).length} model</small></button>)}</div></div>}</>}
@@ -2129,7 +2154,7 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
             <div className="section-number">3</div>
             <div className="section-content">
               <h2>Ödeme ve döviz planı</h2>
-              <p>Siparişte kullanılacak avansı belirleyin; yalnızca kalan tutar için ödeme planı oluşturun.</p>
+              <p>Siparişte kullanılacak avansı belirleyin; yalnızca kalan tutar için ödeme planı oluşturun. Avans kullanımı kayıtta tekrar kontrol edilir; aynı tutar iki siparişte kullanılamaz.</p>
               <div className="currency-row">
                 <label className="field">
                   <span>Para birimi</span>
@@ -2155,12 +2180,12 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
                 </label>
               </div>
               <section className="order-advance-box">
-                <div className="order-advance-heading"><div><h3>Avans hesabından düş</h3><p>Nakit, havale veya teslim alınmış çeklerden oluşan net cari alacak kullanılabilir.</p></div><strong>{money(availableAdvance)}<small>Kullanılabilir avans · TL</small></strong></div>
+                <div className="order-advance-heading"><div><h3>Avans hesabından düş</h3><p>Nakit, havale veya teslim alınmış çeklerden oluşan net cari alacak kullanılabilir. Avans TL olarak izlenir; ayrı EUR/USD cüzdanı değildir. Dövizli ödeme giriş tarihindeki kurla TL bakiyeye işlenir.</p></div><strong>{money(availableAdvance)}<small>Kullanılabilir avans · TL</small></strong></div>
                 <label className="field"><span>Siparişte kullanılacak avans</span><MoneyInput currency={currency} value={advanceAmount} invalid={invalidAdvance} onChange={changeAdvance}/></label>
                 <div className="head-actions"><button type="button" className="mini-btn" disabled={!customerId||maxAdvance<=0} onClick={()=>changeAdvance(maxAdvance)}>Kullanılabilecek en yüksek tutarı uygula</button><button type="button" className="mini-btn" disabled={!advanceAmount} onClick={()=>changeAdvance(0)}>Avans kullanma</button></div>
                 {invalidAdvance&&<div className="error-box" role="alert">Bu siparişte en fazla {money(maxAdvance,currency)} avans kullanabilirsiniz.</div>}
-                <div className="order-advance-totals"><div><span>Avanstan düşülecek</span><b>{money(advanceAmount,currency)}</b>{currency!=="TRY"&&<small>{money(advanceAmount*exchangeRate)} karşılığı</small>}</div><div><span>Onay sonrası kalan avans (tahmini)</span><b>{money(Math.max(0,availableAdvance-advanceAmount*exchangeRate))}</b></div><div><span>Sipariş için kalan ödeme</span><b>{money(Math.max(0,remainingPayment),currency)}</b></div></div>
-                <small>Düşüm sipariş onaylandığında gerçekleşir. Önceden teslim alınmış çekler için yeniden çek kaydı oluşturulmaz. Bakiye onay sırasında tekrar kontrol edilir.</small>
+                <div className="order-advance-totals"><div><span>Avanstan düşülecek</span><b>{money(advanceAmount,currency)}</b>{currency!=="TRY"&&<small>{money(advanceAmount,currency)} × {exchangeRate.toLocaleString("tr-TR",{maximumFractionDigits:6})} = {money(advanceAmount*exchangeRate)} TL bakiyeden mahsup. Bu siparişin işlem kuru kullanılır.</small>}</div><div><span>{afterPosting} kalan avans (tahmini)</span><b>{money(Math.max(0,availableAdvance-advanceAmount*exchangeRate))}</b></div><div><span>Sipariş için kalan ödeme</span><b>{money(Math.max(0,remainingPayment),currency)}</b></div></div>
+                <small>Düşüm sipariş {postingMoment} gerçekleşir. Önceden teslim alınmış çekler için yeniden çek kaydı oluşturulmaz. Bakiye işlem sırasında tekrar kontrol edilir.</small>
                 {advanceNotice && <div className="toast inline-toast" role="status"><CheckCircle2 />{advanceNotice}</div>}
                 {customerId > 0 && canTakeAdvance && (!advanceFormOpen ? (
                   <button type="button" className="mini-btn add-advance-btn" onClick={() => { setAdvanceFormOpen(true); setAdvanceNotice(""); }}><Plus /> Ödeme geldi: avans ekle</button>
@@ -2210,7 +2235,7 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
                 <div className="term-panel">
                   <div className="term-intro">
                     <b>Evraksız (açık hesap) satış</b>
-                    <p>Çek veya senet alınmaz. Tutar onayda cariye borç yazılır, vadesinde havale/EFT ile tahsil edilir; ödeme gelene kadar <b>Evraksız alacaklar</b> raporunda izlenir.</p>
+                    <p>Çek veya senet alınmaz. Tutar {postingMoment} cariye borç yazılır, vadesinde havale/EFT ile tahsil edilir; ödeme gelene kadar <b>Evraksız alacaklar</b> raporunda izlenir.</p>
                   </div>
                   <div className="term-down">
                     <label className="field"><span>Peşinat (varsa)</span><MoneyInput currency={currency} value={down} invalid={down + advanceAmount > total} placeholder="Peşinat yok" onChange={changeDown} /></label>
@@ -2218,7 +2243,7 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
                       <button type="button" className={down === 0 ? "active" : ""} onClick={() => changeDown(0)}>Peşinatsız</button>
                       {[10, 20, 30, 50].map((rate) => { const value = Number((Math.max(0, total - advanceAmount) * rate / 100).toFixed(2)); return <button type="button" key={rate} disabled={!total} className={down > 0 && Math.abs(down - value) < 0.01 ? "active" : ""} onClick={() => changeDown(value)}>%{rate}</button>; })}
                     </div>
-                    <small className="muted-note">Peşinat sipariş onaylandığında tahsil edilmiş sayılır ve cariden düşülür; vadeye yalnızca kalan tutar bölünür.</small>
+                    <small className="muted-note">Peşinat sipariş {postingMoment} tahsil edilmiş sayılır ve cariden düşülür; vadeye yalnızca kalan tutar bölünür.</small>
                     {down + advanceAmount > total && <div className="error-box inline-warning">Fazla tutarı kaydetmeden önce cariye alacak/avans olarak aktarmayı onaylamanız istenecek.</div>}
                   </div>
                   {total - down - advanceAmount > 0.009 && (
@@ -2238,10 +2263,10 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
                       <div className={`term-risk ${over ? "over" : ""}`}>
                         <div><small>Carinin şu anki durumu</small><b>{customer.balance > 0.009 ? `Borç ${money(current)}` : customer.balance < -0.009 ? `Avans ${money(-customer.balance)}` : "Bakiye yok"}</b></div>
                         <div><small>Bu siparişle eklenecek</small><b>+ {money(added)}</b></div>
-                        <div><small>Onaydan sonra evraksız borç</small><b>{money(after)}</b></div>
+                        <div><small>{afterPosting} evraksız borç</small><b>{money(after)}</b></div>
                         <div><small>Risk limiti</small><b>{customer.riskLimit > 0 ? money(customer.riskLimit) : "Tanımsız"}</b></div>
-                        {customer.balance < -0.009 && advanceAmount === 0 && <p className="muted-note">Carinin avansı onayda bu borçtan otomatik düşer. Vade planının da azalmasını istiyorsanız yukarıdaki <b>Avans hesabından düş</b> alanını kullanın.</p>}
-                        {over && <p className="danger-text">Onaydan sonra borç risk limitini {money(after - customer.riskLimit)} aşacak. Peşinat alın, çek/senet isteyin ya da onaylayan yöneticiye not düşün.</p>}
+                        {customer.balance < -0.009 && advanceAmount === 0 && <p className="muted-note">Carinin avansı {postingMoment} bu borçtan otomatik düşer. Vade planının da azalmasını istiyorsanız yukarıdaki <b>Avans hesabından düş</b> alanını kullanın.</p>}
+                        {over && <p className="danger-text">{afterPosting} borç risk limitini {money(after - customer.riskLimit)} aşacak. Peşinat alın, çek/senet isteyin ya da ödeme koşullarını kontrol edin.</p>}
                       </div>
                     );
                   })()}
@@ -2255,7 +2280,7 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
                       {Array.from({ length: 12 }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n === 1 ? "Tek çekim" : `${n} taksit`}</option>)}
                     </select>
                   </label>
-                  <p className="info-note">Kalan {money(Math.max(0, total - down - advanceAmount), currency)} kredi kartıyla tahsil edilir ve sipariş onaylandığında cariye işlenir. Taksitlendirme banka (POS) tarafındadır; carinin vadesi oluşmaz.</p>
+                  <p className="info-note">Kalan {money(Math.max(0, total - down - advanceAmount), currency)} kredi kartıyla tahsil edilir ve sipariş {postingMoment} cariye işlenir. Taksitlendirme banka (POS) tarafındadır; carinin vadesi oluşmaz.</p>
                 </div>
               )}
               {payment === "MIXED" && (
@@ -2296,8 +2321,11 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
                 />
               )}
               </>}
-              {!assignees.length&&<p className="error-box" role="alert">Şu an seçilebilir onay yetkilisi yok. Yalnızca Zafer Günday seçilebilir; kendi oluşturduğu siparişi onaylayamaz. Yetkili hesabın aktif olduğunu ve farklı bir kullanıcıyla giriş yaptığınızı kontrol edin.</p>}
-              <label className="field approval-picker"><span>Onaya gönderilecek yetkili</span><select required value={approvalAssigneeId} onChange={e=>setApprovalAssigneeId(Number(e.target.value))}><option value="">Yetkili seçin…</option>{assignees.map(x=><option key={x.id} value={x.id}>{x.name} · {x.email}</option>)}</select><small>Sipariş hazır olduğunda onay görevi seçtiğiniz yöneticiye gönderilir.</small></label>
+              {savedApprovalRequired!==null&&<p className="info-note">Bu siparişin onay kuralı oluşturulduğu anda kaydedildi. Cari bölgesi veya sipariş türü değişse de geçmiş kural otomatik değişmez.</p>}
+              {!directOrder&&!assignees.length&&<p className="error-box" role="alert">Şu an seçilebilir onay yetkilisi yok. Yalnızca Zafer Günday seçilebilir; kendi oluşturduğu siparişi onaylayamaz. Yetkili hesabın aktif olduğunu ve farklı bir kullanıcıyla giriş yaptığınızı kontrol edin.</p>}
+              {!directOrder&&<label className="field approval-picker"><span>Onaya gönderilecek yetkili</span><select required value={approvalAssigneeId} onChange={e=>setApprovalAssigneeId(Number(e.target.value))}><option value="">Yetkili seçin…</option>{assignees.map(x=><option key={x.id} value={x.id}>{x.name} · {x.email}</option>)}</select><small>Sipariş hazır olduğunda onay görevi seçtiğiniz yöneticiye gönderilir.</small></label>}
+              {orderKind==="SPARE_PART"&&directOrder&&<><label className="field"><span><input type="checkbox" checked={immediateShipment} onChange={e=>setImmediateShipment(e.target.checked)}/> Hemen sevk et · elden teslim</span><small>Tüm ürünler bugün teslim edilmiş olarak kaydedilir. Ödeme, seçtiğiniz ödeme yöntemine göre işlenir.</small></label>{immediateShipment&&<label className="field"><span>Teslim alan kişi</span><input required minLength={2} maxLength={120} value={recipientName} onChange={e=>setRecipientName(e.target.value)}/></label>}</>}
+              {directOrder&&<p className="info-box">Bu siparişin kayıtlı işleyişi onay gerektirmez. Kaydettiğinizde cari hesap ve ödeme kayıtları işlenir. Hemen sevk seçiliyse teslim kaydı da oluşur; değilse daha sonra sevk edebilirsiniz.</p>}
             </div>
           </section>
         </div>
@@ -2338,12 +2366,11 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
             className="primary-btn full"
             disabled={busy || saveIssues.length>0}
           >
-            {busy ? "Kaydediliyor…" : editId ? "Değişiklikleri kaydet" : "Taslağı oluştur"}
+            {busy ? "Kaydediliyor…" : editId ? "Değişiklikleri kaydet" : directOrder?(immediateShipment?"Kaydet ve teslim et":"Siparişi kaydet"):"Taslağı oluştur"}
             <ChevronRight />
           </button>
           <small>
-            Kaydettikten sonra siparişler ekranından yönetici onayına
-            gönderebilirsiniz.
+            {directOrder?(immediateShipment?"Onay beklenmez. Tüm ürünler bugün teslim edilmiş olarak kaydedilir.":"Onay beklenmez. Kaydedilen sipariş sevkiyata hazır olur."):"Kaydettikten sonra siparişler ekranından yönetici onayına gönderebilirsiniz."}
           </small>
         </aside>
       </div>
@@ -2559,6 +2586,7 @@ function Approvals({ user }: { user: User }) {
 }
 
 type Shipment = {
+  canManage?:boolean;
   orderKind?: string;
   country?: string | null;
   customerId?:number;
@@ -2621,7 +2649,7 @@ function ReceiptsContent({ user, advanceOnly=false }: { user: User; advanceOnly?
       difference: number;
       status: string;
     }[];
-    schedules:{id:number;saleId:number;saleNumber:string;sequenceNo:number;paymentType:string;dueDate:string;amount:number;paidAmount:number;remainingAmount:number;currency:string;exchangeRate:number;status:string;instrumentId?:number;instrumentNumber?:string;instrumentStatus?:string;issuer?:string;serialNumber?:string;bankName?:string}[];
+    schedules:{canManage?:boolean;id:number;saleId:number;saleNumber:string;sequenceNo:number;paymentType:string;dueDate:string;amount:number;paidAmount:number;remainingAmount:number;currency:string;exchangeRate:number;status:string;instrumentId?:number;instrumentNumber?:string;instrumentStatus?:string;issuer?:string;serialNumber?:string;bankName?:string}[];
     receipts?: ReceiptRecord[];
     advanceReceipts?: AdvanceReceipt[];
     opening?: OpeningBalance;
@@ -2739,7 +2767,7 @@ function ReceiptsContent({ user, advanceOnly=false }: { user: User; advanceOnly?
         title={advanceOnly?"Avanslar ve bağlantı ödemeleri":"Cari hesap ve tahsilat"}
         description={advanceOnly?"Sipariş belli olmadan alınan ödemeyi kaydedin; kalan avansı takip edip siparişlerde kullanın.":"Müşteri ekstresini inceleyin; nakit veya banka tahsilatını doğrudan cariye işleyin."}
         action={
-          ["ADMIN", "ACCOUNTING"].includes(user.role) && (
+          canManageFinance(user) && (
             <button className="mini-btn" onClick={tcmb}>
               TCMB kurlarını güncelle
             </button>
@@ -2749,6 +2777,7 @@ function ReceiptsContent({ user, advanceOnly=false }: { user: User; advanceOnly?
       {advanceOnly?<ScreenGuide title="Avansı girin, sipariş geldikçe kullanın." steps={["Cariyi seçip sağdaki Avans girişi formuna tutar, tarih ve ödeme yöntemini yazın.","Avansı kaydedin; kullanılabilir tutar güncellensin.","Makine veya parça siparişi açıp Cari avansından kullanılacak tutarı girin."]} note="Düşüm sipariş onaylandığında gerçekleşir. Mevcut borçlar alınan ödemeden önce kapanır; kalan net alacak avans olarak kullanılabilir."/>:(<ScreenGuide title="Ödemeyi doğru cariye ve doğru vadeye işleyin." steps={["Ödeme yapan müşteriyi seçin.","Listeden kapanacak vadeyi seçin; listede yoksa Vadeden bağımsız ödeme kullanın.","Tutarı, ödeme şeklini ve tarihi kontrol edip tahsilatı kaydedin."]} note="Müşteriden fiziksel çek aldıysanız çek bilgilerini girin; çekin bankada tahsili daha sonra Çek ve Senetler ekranından tamamlanır."/>)}
 
       {message && <Toast text={message} close={() => setMessage("")} />}
+      {isResponsible(user)&&<p className="info-note">Gösterilen bakiye carinin tüm sipariş türlerini kapsayan toplam bakiyesidir. İşlem yapabileceğiniz siparişler sorumluluk alanınızla sınırlıdır; aynı para ayrı bir parça/yurt dışı bakiyesi değildir.</p>}
       <section className="panel ledger-selector">
         <label className="field">
           <span>Müşteri</span>
@@ -2760,15 +2789,15 @@ function ReceiptsContent({ user, advanceOnly=false }: { user: User; advanceOnly?
               <small>Güncel bakiye</small>
               <strong>{money(ledger.customer.balance)}</strong>
             </div>
-            {["ADMIN","ACCOUNTING"].includes(user.role)&&<button className="mini-btn" onClick={reconcile}>Mutabakat yap</button>}
+            {canManageFinance(user)&&<button className="mini-btn" onClick={reconcile}>Mutabakat yap</button>}
           </>
         )}
       </section>
-      {!advanceOnly&&ledger&&<section className="due-picker panel"><div className="due-picker-head"><div><span className="eyebrow">AÇIK VADELER</span><h2>Hangi ödemeyi tahsil ediyorsunuz?</h2><p>Normal taksit, çek ve senetlerin tamamı burada görünür. Vadesi gelmemiş evrak da erken tahsil edilebilir.</p></div><button className={receiptMode==="GENERAL"?"mini-btn active":"mini-btn"} onClick={()=>{setReceiptMode("GENERAL");setScheduleId(0);setReceiptAmount("")}}>Vadeden bağımsız ödeme</button></div><div className="due-options">{ledger.schedules.map(x=>{const overdue=x.dueDate<istanbulToday();const instrument=["CHECK","PROMISSORY_NOTE"].includes(x.paymentType);return <button key={x.id} className={`${scheduleId===x.id&&receiptMode!=="GENERAL"?"selected":""} ${overdue?"overdue":""}`} onClick={()=>chooseSchedule(x.id)}><span><b>{x.saleNumber} · {paymentTypeLabel(x.paymentType)}</b><small>{overdue?"Vadesi geçti":x.dueDate>istanbulToday()&&instrument?"Erken tahsil edilebilir":"Vade"} · {dateOnly(x.dueDate)}</small>{instrument&&<small>{x.instrumentNumber||"Evrak hazırlanıyor"}</small>}</span><strong>{money(x.remainingAmount,x.currency)}<small>{x.paidAmount>0?`${money(x.paidAmount,x.currency)} ödendi`:instrument?"Evrak tutarı":"Kalan taksit"}</small></strong></button>})}{!ledger.schedules.length&&<EmptyInline text="Bu müşterinin açık taksit, çek veya senedi bulunmuyor. Serbest tahsilat kullanabilirsiniz."/>}</div></section>}
-      {advanceOnly&&ledger&&<section className="panel advance-panel"><div className="advance-balance"><span>Kullanılabilir avans</span><strong>{money(Math.max(0,-ledger.customer.balance))}</strong><small>Mevcut borçlardan sonra kalan net cari alacak</small></div>{["ADMIN","ACCOUNTING"].includes(user.role)&&<AdvanceBalanceEditor key={`balance-${customerId}`} customerId={customerId} balance={ledger.customer.balance} onSaved={text=>{setMessage(text);load();}}/>}<div className="head-actions">{canCreateOrder(user)&&<><NavLink className="primary-btn" to={`/satislar/yeni?customerId=${customerId}`}>Makine siparişinde kullan</NavLink><NavLink className="mini-btn" to={`/yedek-parcalar/yeni?customerId=${customerId}`}>Parça siparişinde kullan</NavLink></>}<NavLink className="mini-btn" to={`/musteriler/${customerId}`}>Cari detayına dön</NavLink></div>{!["ADMIN","ACCOUNTING"].includes(user.role)&&<p>Avans girişi için muhasebe veya yönetici yetkisi gerekir. Bu ekranda bakiye ve hareketleri inceleyebilirsiniz.</p>}</section>}
+      {!advanceOnly&&ledger&&<section className="due-picker panel"><div className="due-picker-head"><div><span className="eyebrow">AÇIK VADELER</span><h2>Hangi ödemeyi tahsil ediyorsunuz?</h2><p>Normal taksit, çek ve senetlerin tamamı burada görünür. Vadesi gelmemiş evrak da erken tahsil edilebilir.</p></div><button className={receiptMode==="GENERAL"?"mini-btn active":"mini-btn"} onClick={()=>{setReceiptMode("GENERAL");setScheduleId(0);setReceiptAmount("")}}>Vadeden bağımsız ödeme</button></div><div className="due-options">{ledger.schedules.map(x=>{const overdue=x.dueDate<istanbulToday();const instrument=["CHECK","PROMISSORY_NOTE"].includes(x.paymentType);return <button key={x.id} disabled={x.canManage===false} title={x.canManage===false?"Bu siparişin tahsilatını atanmış sorumlusu yapabilir.":undefined} className={`${scheduleId===x.id&&receiptMode!=="GENERAL"?"selected":""} ${overdue?"overdue":""}`} onClick={()=>chooseSchedule(x.id)}><span><b>{x.saleNumber} · {paymentTypeLabel(x.paymentType)}</b><small>{overdue?"Vadesi geçti":x.dueDate>istanbulToday()&&instrument?"Erken tahsil edilebilir":"Vade"} · {dateOnly(x.dueDate)}</small>{instrument&&<small>{x.instrumentNumber||"Evrak hazırlanıyor"}</small>}</span><strong>{money(x.remainingAmount,x.currency)}<small>{x.paidAmount>0?`${money(x.paidAmount,x.currency)} ödendi`:instrument?"Evrak tutarı":"Kalan taksit"}</small></strong></button>})}{!ledger.schedules.length&&<EmptyInline text="Bu müşterinin açık taksit, çek veya senedi bulunmuyor. Serbest tahsilat kullanabilirsiniz."/>}</div></section>}
+      {advanceOnly&&ledger&&<section className="panel advance-panel"><div className="advance-balance"><span>Kullanılabilir avans</span><strong>{money(Math.max(0,-ledger.customer.balance))}</strong><small>Mevcut borçlardan sonra kalan net cari alacak</small></div>{canManageFinance(user)&&<AdvanceBalanceEditor key={`balance-${customerId}`} customerId={customerId} balance={ledger.customer.balance} onSaved={text=>{setMessage(text);load();}}/>}<div className="head-actions">{canCreateOrder(user)&&<><NavLink className="primary-btn" to={`/satislar/yeni?customerId=${customerId}`}>Makine siparişinde kullan</NavLink><NavLink className="mini-btn" to={`/yedek-parcalar/yeni?customerId=${customerId}`}>Parça siparişinde kullan</NavLink></>}<NavLink className="mini-btn" to={`/musteriler/${customerId}`}>Cari detayına dön</NavLink></div>{!canManageFinance(user)&&<p>Avans girişi için muhasebe veya yönetici yetkisi gerekir. Bu ekranda bakiye ve hareketleri inceleyebilirsiniz.</p>}</section>}
       {advanceOnly&&ledger&&<CheckAdvanceHistory key={customerId} customerId={customerId} refresh={advanceRefresh} canViewInstruments={!!user.permissions?.includes("INSTRUMENTS")}/>}
-      {advanceOnly&&ledger&&<AdvanceCorrections key={`corr-${customerId}`} customerId={customerId} receipts={ledger.advanceReceipts||[]} opening={ledger.opening||null} canEdit={["ADMIN","ACCOUNTING"].includes(user.role)} onSaved={(text)=>{setMessage(text);load();}}/>}
-      {!advanceOnly&&ledger&&<ReceiptHistory key={`history-${customerId}`} rows={ledger.receipts||[]} canEdit={["ADMIN","ACCOUNTING"].includes(user.role)} onSaved={text=>{setMessage(text);load();}}/>}
+      {advanceOnly&&ledger&&<AdvanceCorrections key={`corr-${customerId}`} customerId={customerId} receipts={ledger.advanceReceipts||[]} opening={ledger.opening||null} canEdit={canManageFinance(user)} onSaved={(text)=>{setMessage(text);load();}}/>}
+      {!advanceOnly&&ledger&&<ReceiptHistory key={`history-${customerId}`} rows={ledger.receipts||[]} canEdit={canManageFinance(user)} onSaved={text=>{setMessage(text);load();}}/>}
       {ledger && (
         <div className={`detail-grid ledger-layout ${advanceOnly&&receiptMethod==="CHECK"?"check-advance-layout":""}`}>
           <section className="panel">
@@ -2802,7 +2831,7 @@ function ReceiptsContent({ user, advanceOnly=false }: { user: User; advanceOnly?
               </table>
             </div>
           </section>
-          {["ADMIN", "ACCOUNTING"].includes(user.role) && (
+          {canManageFinance(user) && (
             advanceOnly&&receiptMethod==="CHECK"?<CheckAdvanceForm key={customerId} customerId={customerId} onSaved={message=>{setMessage(message);load();setAdvanceRefresh(v=>v+1);}} onCancel={()=>setReceiptMethod("BANK_TRANSFER")}/>:<form className="panel receipt-form" onSubmit={receipt}>
               <PanelTitle title={advanceOnly?"Avans girişi":receiptMode==="INSTRUMENT"?"Çek / senet tahsil et":receiptMode==="SCHEDULE"?"Seçili vadeyi tahsil et":"Vadeden bağımsız tahsilat"} />
               {receiptMode!=="GENERAL"?<div className="receipt-context">{selectedSchedule?<><small>{receiptMode==="INSTRUMENT"?"TAHSİL EDİLEN EVRAK":"TAHSİL EDİLEN VADE"}</small><b>{selectedSchedule.saleNumber} · {dateOnly(selectedSchedule.dueDate)}</b><span>Kalan: {money(selectedSchedule.remainingAmount,selectedSchedule.currency)}</span>{instrumentIncomplete&&<><span className="danger-text">Tahsilattan önce keşideci/borçlu, seri no ve banka bilgisi tamamlanmalıdır.</span><NavLink className="mini-btn" to="/kiymetli-evrak">Kıymetli Evrakta tamamla</NavLink></>}</>:<p>Yukarıdaki açık vadelerden birini seçin.</p>}</div>:<div className="receipt-context general"><b>Genel cari ödemesi / yıllık bağlantı avansı</b><span>Sipariş belli olmadan alınan peşin ödemeyi burada kaydedin. Borcu aşan tutar cari alacak bakiyesi olur; sonraki makine ve yedek parça siparişlerinde kullanılabilir. Bağlantı yılı ve açıklamayı nota yazın.</span></div>}
@@ -2917,6 +2946,7 @@ function Shipments({ user }: { user: User }) {
         method: "POST",
         body: JSON.stringify({
           status,
+          expected:{status:item.status,vehiclePlate:item.vehiclePlate||"",driverName:item.driverName||"",dispatchNumber:item.dispatchNumber||"",recipientName:item.recipientName||""},
           ...extra,
           actualDate:
             status === "DELIVERED"
@@ -2930,10 +2960,13 @@ function Shipments({ user }: { user: User }) {
       setMessage((e as Error).message);
     } finally {changeLock.current=false;setChangingId(null);}
   };
-  const open = items.filter(
+  const metricParams=new URLSearchParams(shipmentParams);metricParams.delete("durum");metricParams.delete("kayit");
+  const metricItems=filterShipments(items,metricParams);
+  const statusLink=(status:string)=>{const p=new URLSearchParams(metricParams);p.delete("sayfa");p.set("durum",status);return "/sevkiyatlar?"+p.toString()+"#sevkiyat-listesi";};
+  const open = metricItems.filter(
     (x) => !["DELIVERED", "CANCELLED"].includes(x.status),
   );
-  const delivered = items.filter((x) => x.status === "DELIVERED");
+  const delivered = metricItems.filter((x) => x.status === "DELIVERED");
   return (
     <>
       <PageHead
@@ -2941,8 +2974,8 @@ function Shipments({ user }: { user: User }) {
         title="Sevkiyatlar"
         description="Onaylı siparişlerin bekleyen, teslim edilen ve iptal edilen sevkiyatlarını takip edin."
         action={
-          ["ADMIN", "SHIPPING"].includes(user.role) && (
-            <NavLink className="primary-btn" to="/sevkiyatlar/yeni">
+          canManageShipments(user) && (
+            <NavLink className="primary-btn" to={"/sevkiyatlar/yeni"+(Number(shipmentParams.get("saleId"))>0?"?saleId="+Number(shipmentParams.get("saleId")):"")}>
               <Plus />
               Yeni sevkiyat
             </NavLink>
@@ -2958,7 +2991,7 @@ function Shipments({ user }: { user: User }) {
           icon={<PackageCheck />}
           tone="amber"
           label="Açık sevkiyat"
-          to="/sevkiyatlar?durum=OPEN#sevkiyat-listesi"
+          to={statusLink("OPEN")}
           value={String(open.length)}
           note="Teslimat bekleyen"
         />
@@ -2966,7 +2999,7 @@ function Shipments({ user }: { user: User }) {
           icon={<CheckCircle2 />}
           tone="green"
           label="Teslim edilen"
-          to="/sevkiyatlar?durum=DELIVERED#sevkiyat-listesi"
+          to={statusLink("DELIVERED")}
           value={String(delivered.length)}
           note="Tamamlanan teslimat"
         />
@@ -2974,8 +3007,8 @@ function Shipments({ user }: { user: User }) {
           icon={<Boxes />}
           tone="blue"
           label="İptal edilen"
-          to="/sevkiyatlar?durum=CANCELLED#sevkiyat-listesi"
-          value={String(items.filter(x=>x.status==="CANCELLED").length)}
+          to={statusLink("CANCELLED")}
+          value={String(metricItems.filter(x=>x.status==="CANCELLED").length)}
           note="İptal edilmiş sevkiyatlar"
         />
       </div>
@@ -3028,13 +3061,14 @@ function Shipments({ user }: { user: User }) {
                 <span>
                   <small>İrsaliye</small>
                   <b title="Sevkiyatın irsaliye numarasıdır; teslimat kaydında girilebilir.">{item.dispatchNumber || "Henüz düzenlenmedi"}</b>
-                  {!item.dispatchNumber&&<small>Teslimat sırasında numara ekleyebilirsiniz.</small>}
+                  {!item.dispatchNumber&&<small>İrsaliye / teslim bilgilerini düzenle ile numara eklenebilir.</small>}
                 </span>
               </div>
+              {canManageShipments(user)&&item.canManage!==false&&item.status!=="CANCELLED"&&<ShipmentDetailsEditor shipment={item} onSaved={()=>{setMessage("İrsaliye ve teslim bilgileri güncellendi.");setExtras(values=>{const next={...values};delete next[item.id];return next;});load();}}/>}
               <div className="shipment-doc-link">
                 <NavLink className="mini-btn doc-link" to={`/sevkiyatlar/${item.id}/yazdir`}><Printer />Sevk formu (PDF)</NavLink>
               </div>
-              {["ADMIN", "SHIPPING"].includes(user.role) &&
+              {canManageShipments(user) && item.canManage!==false &&
                 !["DELIVERED", "CANCELLED"].includes(item.status) && (
                   <div className="shipment-actions">
                     <select
@@ -3087,9 +3121,11 @@ function NewShipment() {
     city: string;
     remainingQuantity: number;
     lineCount:number;
+    customerActive?:number;
   };
   type PlanDetail = {
     sale: {
+      canManage?:boolean;
       id: number;
       number: string;
       customerId: number;
@@ -3138,7 +3174,7 @@ function NewShipment() {
   const selectedTotals=shipmentQuantityTotals((detail?.items||[]).map(x=>({unit:x.unit,quantity:quantities[x.saleItemId]||0})).filter(x=>x.quantity>0));
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!detail || submitLock.current) return;
+    if (!detail || detail.sale.canManage===false || submitLock.current) return;
     if(invalidQuantity||!selectedTotals.length){setError("Sevk miktarlarını kontrol edin; en az bir ürün seçilmeli ve kalan miktar aşılmamalıdır.");return;}
     submitLock.current=true;
     setBusy(true);
@@ -3188,7 +3224,7 @@ function NewShipment() {
             <div className="section-number">1</div>
             <div className="section-content">
               <h2>Onaylı sipariş</h2>
-              <p>Sevki bekleyen siparişler listelenir.</p>
+              <p>Sevki bekleyen siparişler listelenir. Pasif carilerin mevcut siparişleri de tamamlanabilir.</p>
               <label className="field">
                 <span>Sipariş seçin</span>
                 <select
@@ -3200,7 +3236,7 @@ function NewShipment() {
                   <option value="">Sipariş seçin…</option>
                   {plans.map((x) => (
                     <option value={x.id} key={x.id}>
-                      {x.number} · {x.customerName} · {x.lineCount} ürün kalemi
+                      {x.number} · {x.customerName}{x.customerActive===0?" (Pasif cari)":""} · {x.lineCount} ürün kalemi
                     </option>
                   ))}
                 </select>
@@ -3299,6 +3335,7 @@ function NewShipment() {
         </div>
         <aside className="summary-card">
           <span className="eyebrow">SEVKİYAT ÖZETİ</span>
+          {detail?.sale.canManage===false&&<p className="info-note">Bu sipariş salt okunurdur. Sevkiyatını atanmış sorumlusu hazırlayabilir.</p>}
           <h3>{detail?.sale.customerName || "Sipariş seçilmedi"}</h3>
           <div>
             <span>Sipariş</span>
@@ -3311,7 +3348,7 @@ function NewShipment() {
           <button
             className="primary-btn full"
             disabled={
-              busy || !detail || invalidQuantity || !selectedTotals.length
+              busy || !detail || detail.sale.canManage===false || invalidQuantity || !selectedTotals.length
             }
           >
             {busy ? "Oluşturuluyor…" : "Sevkiyatı oluştur"}
@@ -3401,7 +3438,7 @@ function Instruments({ user }: { user: User }) {
     setFocusId(null);
     try { localStorage.setItem("celmak.instrumentView", next); } catch { /* tarayıcı depolaması kapalı olabilir */ }
   };
-  const allowed = ["ADMIN", "ACCOUNTING", "AUDITOR"].includes(user.role);
+  const allowed = ["ADMIN", "ACCOUNTING", "AUDITOR"].includes(user.role)||isResponsible(user);
   const load = useCallback(() => {
     if (!allowed)return Promise.resolve();
     loadController.current?.abort();
@@ -3898,7 +3935,7 @@ function Instruments({ user }: { user: User }) {
                         })
                       }
                     /></label>
-                    {user.role !== "AUDITOR" && (
+                    {user.role !== "AUDITOR" && item.canManage!==false && (
                       <button
                         className="mini-btn"
                         onClick={() => saveDetail(item)}
@@ -3955,7 +3992,7 @@ function Instruments({ user }: { user: User }) {
                   <span><small>Rücu</small><b>{item.discountWithRecourse?"Rüculu":"Rücusuz"}</b></span>
                   <span><small>Net ele geçen</small><b>{money(item.discountNetAmount||0,item.currency)}</b></span>
                   <span><small>Toplam finansman maliyeti</small><b>{money(item.discountFinanceCost||0,item.currency)}</b></span>
-                  {item.discountWithRecourse&&item.status==="ASSIGNED"&&user.role!=="AUDITOR"&&<button className="reject-btn" onClick={()=>move(item,"BOUNCED")}>Rüculu çek ödenmedi — cariyi yeniden aç</button>}
+                  {item.discountWithRecourse&&item.status==="ASSIGNED"&&user.role!=="AUDITOR"&&!isResponsible(user)&&<button className="reject-btn" onClick={()=>move(item,"BOUNCED")}>Rüculu çek ödenmedi — cariyi yeniden aç</button>}
                 </div>
               )}
               {expanded && item.endorsementCompany && (
@@ -3966,11 +4003,13 @@ function Instruments({ user }: { user: User }) {
                   <span><small>Belge / borç referansı</small><b>{item.endorsementReference||"—"}</b></span>
                   <span><small>Nakit etkisi</small><b>{money(0)}</b></span>
                   <span><small>Finansman maliyeti</small><b>{money(0)}</b></span>
-                  {item.status==="ENDORSED"&&user.role!=="AUDITOR"&&<button className="mini-btn" onClick={()=>reverseEndorsement(item)}><Undo2/> Ciroyu geri al</button>}
-                  {item.status==="ENDORSED"&&user.role!=="AUDITOR"&&<button className="reject-btn" onClick={()=>move(item,"BOUNCED")}>Ciro edilen çek karşılıksız çıktı</button>}
+                  {item.status==="ENDORSED"&&user.role!=="AUDITOR"&&!isResponsible(user)&&<button className="mini-btn" onClick={()=>reverseEndorsement(item)}><Undo2/> Ciroyu geri al</button>}
+                  {item.status==="ENDORSED"&&user.role!=="AUDITOR"&&!isResponsible(user)&&<button className="reject-btn" onClick={()=>move(item,"BOUNCED")}>Ciro edilen çek karşılıksız çıktı</button>}
                 </div>
               )}
-              {expanded && !incomplete && user.role !== "AUDITOR" &&
+              {expanded&&isResponsible(user)&&item.canManage!==false&&!incomplete&&item.status==="PLANNED"&&<button className="collect-btn" onClick={()=>move(item,"IN_PORTFOLIO")}>Fiziksel çeki / senedi teslim aldım</button>}
+              {expanded&&isResponsible(user)&&!incomplete&&["IN_PORTFOLIO","GIVEN_TO_BANK"].includes(item.status)&&<div className="collection-editor"><b>Tahsilat bilgisi</b><label><small>Gerçekleşen tarih</small><input type="date" max={istanbulToday()} value={collections[item.id]?.date||""} onChange={e=>setCollections({...collections,[item.id]:{...collections[item.id],date:e.target.value}})}/></label><label><small>Tahsilat kuru</small><input type="number" min="0.0001" step="0.0001" readOnly={item.currency==="TRY"} value={collections[item.id]?.rate||""} onChange={e=>setCollections({...collections,[item.id]:{...collections[item.id],rate:Number(e.target.value)}})}/></label><button className="collect-btn" disabled={!collections[item.id]?.date||!collections[item.id]?.rate} onClick={()=>move(item,"COLLECTED")}>Tahsilatı kaydet</button></div>}
+              {expanded && !incomplete && user.role !== "AUDITOR"&&!isResponsible(user) &&
                 !["COLLECTED", "CANCELLED", "ENDORSED", "ASSIGNED"].includes(
                   item.status,
                 ) && (
@@ -4059,33 +4098,22 @@ function EDocuments({ user }: { user: User }) {
   type Config = {
     settings: Record<string, string>;
     documentProviders: string[];
+    documentDeliveryEnabled?:boolean;
   };
-  const [items, setItems] = useState<EDocument[]>([]);
-  const [sales, setSales] = useState<Sale[]>([]);
-  const [config, setConfig] = useState<Config | null>(null);
   const [message, setMessage] = useState("");
   const [sourceId, setSourceId] = useState(0);
   const [documentType, setDocumentType] = useState("E_INVOICE");
   const allowed = ["ADMIN", "ACCOUNTING", "SHIPPING", "AUDITOR"].includes(
     user.role,
   );
-  const load = useCallback(() => {
-    if (allowed)
-      Promise.all([
-        api<EDocument[]>("/e-documents"),
-        api<Config>("/configuration"),
-        api<Sale[]>("/sales"),
-      ]).then(([docs, c, s]) => {
-        setItems(docs);
-        setConfig(c);
-        setSales(
-          s.filter((x) => x.status === "APPROVED" || x.status === "COMPLETED"),
-        );
-      });
-  }, [allowed]);
-  useEffect(() => {
-    load();
-  }, [load]);
+  const docsResource=useRemoteResource<EDocument[]>(allowed?"/e-documents":null);
+  const configResource=useRemoteResource<Config>(allowed?"/configuration":null);
+  const salesResource=useRemoteResource<Sale[]>(allowed?"/sales":null);
+  const items=docsResource.data||[],config=configResource.data;
+  const sales=(salesResource.data||[]).filter(x=>["APPROVED","COMPLETED"].includes(x.status));
+  const loading=docsResource.loading||configResource.loading||salesResource.loading;
+  const loadError=docsResource.error||configResource.error||salesResource.error;
+  const load=()=>{docsResource.reload();configResource.reload();salesResource.reload();};
   const setProvider = async (value: string) => {
     try {
       const result = await api<{ message: string }>(
@@ -4123,16 +4151,17 @@ function EDocuments({ user }: { user: User }) {
       <PageHead
         eyebrow="GİB / ERP ENTEGRASYONU"
         title="e-Belgeler"
-        description="e-Fatura, e-Arşiv ve e-İrsaliye taleplerini sağlayıcı durumlarıyla izleyin."
+        description="Mevcut elektronik belge kayıtlarını ve sağlayıcı ayarını görüntüleyin."
       />
-      <ScreenGuide title="Onaylanan sipariş için elektronik belge talebi oluşturun." steps={["Önce belge sağlayıcısının tanımlı olduğunu kontrol edin.","Onaylanmış siparişi ve doğru belge türünü seçin.","Talebi oluşturun; resmî numara gelene kadar durumunu listeden takip edin."]} note="e-Fatura kurumsal alıcıya, e-Arşiv e-Fatura kullanmayan alıcıya, e-İrsaliye ise sevkiyata eşlik eden belgeye yöneliktir."/>
+      <p className="info-note" role="status">Bu sürümde sipariş ve sevk formları PDF olarak hazırlanır. Resmî e-Fatura/e-İrsaliye gönderimi teslim kapsamı dışındadır; burada varsa önceki elektronik belge kayıtları görüntülenir. PDF sipariş formu Siparişler, PDF sevk formu Sevkiyatlar ekranındadır.</p>
+      <ListLoadStatus loading={loading} error={loadError} onRetry={load}/>
       {message && <Toast text={message} close={() => setMessage("")} />}
       <section className="provider-card">
         <div>
           <FileText />
           <span>
-            <b>Belge sağlayıcısı</b>
-            <small>Resmî belge numarası seçilen kaynak sistemden döner.</small>
+            <b>Gelecekteki entegrasyon tercihi</b>
+            <small>Sağlayıcı tercihi kaydedilir; gönderim bağlantısı henüz etkin değildir.</small>
           </span>
         </div>
         <select
@@ -4176,7 +4205,7 @@ function EDocuments({ user }: { user: User }) {
             </select>
             <small className="field-help">{documentType==="E_INVOICE"?"e-Fatura mükellefi kurumsal alıcı için.":documentType==="E_ARCHIVE"?"e-Fatura kullanmayan alıcı için.":"Mal sevkiyatına eşlik eden elektronik irsaliye."}</small>
           </label>
-          <button className="primary-btn" onClick={createDocument}>
+          <button className="primary-btn" disabled={!config?.documentDeliveryEnabled||loading||!sourceId} onClick={createDocument}>
             <Plus />
             Belge talebi oluştur
           </button>
@@ -4283,7 +4312,7 @@ const labels:Record<string,{title:string;description:string}>={DASHBOARD:{title:
         {mode==="password"&&<TemporaryPasswordForm key={selected.id} user={selected} onDone={done} onBusyChange={childBusy} onCancel={()=>changeMode("permissions")}/>}
         {selected.id===currentUser.id&&mode==="permissions"&&<p className="info-note">Kendi parolanızı <NavLink to="/guvenlik">Güvenlik</NavLink> ekranından değiştirebilirsiniz.</p>}
         {mode==="permissions"&&<>
-        <div className="permission-head"><div><span className="eyebrow">ERİŞİM AYARLARI</span><h2>Görebileceği ekranlar</h2><p>{isAdmin?"Yönetici hesapları güvenlik nedeniyle bütün ekranlara erişir.":"İşaretlenen ekranlar kullanıcının sol menüsünde görünür."}</p></div><button className="primary-btn" disabled={isAdmin} onClick={save}>Yetkileri kaydet</button></div><div className="permission-grid">{data.permissions.map(key=>{const meta=labels[key]||{title:key,description:""};const checked=isAdmin||draft.includes(key);return <label className={checked?"checked":""} key={key}><input type="checkbox" checked={checked} disabled={isAdmin} onChange={()=>toggle(key)}/><span><b>{meta.title}</b><small>{meta.description}</small></span><CheckCircle2/></label>})}</div><div className="permission-note"><ShieldCheck/><span><b>Sunucu koruması etkin</b><small>Menüde gizlenen bir ekrana adres yazarak veya doğrudan API isteğiyle erişilemez. Rolün izin vermediği işlem, ekran seçilmiş olsa bile açılamaz.</small></span></div>
+        <div className="permission-head"><div><span className="eyebrow">ERİŞİM AYARLARI</span><h2>Görebileceği ekranlar</h2><p>{isAdmin?"Yönetici hesapları güvenlik nedeniyle bütün ekranlara erişir.":"İşaretlenen ekranlar kullanıcının sol menüsünde görünür. Sorumluluk profili olan hesaplarda ekranlar profil tarafından belirlenir; profili Kullanıcı bilgileri üzerinden değiştirebilirsiniz."}</p></div><button className="primary-btn" disabled={isAdmin||!!selected&&isResponsible(selected)} onClick={save}>Yetkileri kaydet</button></div><div className="permission-grid">{data.permissions.map(key=>{const meta=labels[key]||{title:key,description:""};const checked=isAdmin||draft.includes(key);return <label className={checked?"checked":""} key={key}><input type="checkbox" checked={checked} disabled={isAdmin||!!selected&&isResponsible(selected)} onChange={()=>toggle(key)}/><span><b>{meta.title}</b><small>{meta.description}</small></span><CheckCircle2/></label>})}</div><div className="permission-note"><ShieldCheck/><span><b>Sunucu koruması etkin</b><small>Menüde gizlenen bir ekrana adres yazarak veya doğrudan API isteğiyle erişilemez. Rolün izin vermediği işlem, ekran seçilmiş olsa bile açılamaz.</small></span></div>
         </>}
       </>}
     </fieldset></section></div></>;
@@ -4469,11 +4498,11 @@ function AuditLogs({user}:{user:User}) {
   </>;
 }
 
-function Status({ value }: { value: string }) {
+function Status({ value,label }: { value: string;label?:string }) {
   return (
     <span className={`status ${value.toLowerCase()}`}>
       <i />
-      {statusLabels[value] || value}
+      {label||statusLabels[value] || value}
     </span>
   );
 }

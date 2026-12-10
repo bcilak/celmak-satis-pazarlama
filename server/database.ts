@@ -468,6 +468,10 @@ export function migrate() {
   addColumn('customers', 'district', 'TEXT')
   addColumn('customers', 'address', 'TEXT')
   addColumn('customers', 'tax_office', 'TEXT')
+  addColumn('users','responsibility_scope',"TEXT NOT NULL DEFAULT 'ALL' CHECK(responsibility_scope IN ('ALL','FOREIGN','SPARE_PART'))")
+  addColumn('sales','responsible_user_id','INTEGER REFERENCES users(id)')
+  addColumn('sales','approval_required','INTEGER CHECK(approval_required IN (0,1))')
+
   addColumn('customers', 'is_foreign', 'INTEGER NOT NULL DEFAULT 0 CHECK(is_foreign IN (0,1))')
   addColumn('customers', 'country', 'TEXT')
   addColumn('customers', 'customer_kind', "TEXT NOT NULL DEFAULT 'COMPANY'")
@@ -621,6 +625,7 @@ export function migrate() {
       })
     } finally { db.exec('PRAGMA foreign_keys=ON') }
   }
+  db.exec(`UPDATE sales SET approval_required=CASE WHEN status='PENDING_APPROVAL' OR EXISTS(SELECT 1 FROM approvals a WHERE a.entity_type='SALE' AND a.entity_id=sales.id) THEN 1 WHEN status IN ('DRAFT','REVISION_REQUESTED') AND order_kind='MACHINE' THEN 1 WHEN order_kind='SPARE_PART' OR EXISTS(SELECT 1 FROM customers c WHERE c.id=sales.customer_id AND c.is_foreign=1) THEN 0 ELSE 1 END WHERE approval_required IS NULL`)
 }
 
 function addColumn(table: string, column: string, definition: string) {

@@ -12,14 +12,14 @@ export function businessQuery(search:string){
 }
 export function businessApiPath(path:string,search:string){
  const u=new URL(path,'http://local');
- if(!(/^\/(dashboard|customers|sales|shipments|approvals|instruments|e-documents|account-activity|workspace|search)$/.test(u.pathname)||u.pathname.startsWith('/reports/')))return path;
+ if(!(/^\/(dashboard|customers|sales|shipments|shipment-plans|approvals|instruments|e-documents|account-activity|workspace|search)$/.test(u.pathname)||u.pathname.startsWith('/reports/')))return path;
  for(const [k,v] of businessQuery(search))if(!u.searchParams.has(k))u.searchParams.set(k,v);
  if(["/reports/unbacked","/reports/doubtful"].includes(u.pathname))u.searchParams.delete("orderKind");
  return u.pathname+u.search;
 }
 export function businessLink(path:string,search:string){
  if(!path.startsWith('/'))return path;
- const u=new URL(path,'http://local');if(!businessPage(u.pathname))return path;
+ const u=new URL(path,'http://local');if(!businessPage(u.pathname)&&u.pathname!=="/sevkiyatlar/yeni")return path;
  for(const [k,v] of businessQuery(search))if(!u.searchParams.has(k))u.searchParams.set(k,v);
  if(u.pathname==='/yedek-parcalar')u.searchParams.set('orderKind','SPARE_PART');
  return u.pathname+u.search+u.hash;

@@ -27,7 +27,7 @@ export function ReportTabs() {
       <NavLink className={({isActive})=>isActive&&params.get("orderKind")==="SPARE_PART"?"active":""} to="/raporlar?orderKind=SPARE_PART">Yedek parça raporu</NavLink>
       <NavLink className={({isActive})=>isActive&&params.get("market")==="FOREIGN"?"active":""} to="/raporlar?market=FOREIGN">Yurt dışı raporu</NavLink>
       <NavLink to="/raporlar/evraksiz">Evraksız alacaklar</NavLink>
-      <NavLink to="/raporlar/supheli">Şüpheli alacaklar</NavLink>
+      {params.get("orderKind")!=="SPARE_PART"&&<NavLink to="/raporlar/supheli">Şüpheli alacaklar</NavLink>}
     </nav>
   );
 }

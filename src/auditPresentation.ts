@@ -1,5 +1,5 @@
 export const auditActionLabels:Record<string,string>={
- SALE_CREATED:'Sipariş oluşturuldu',SALE_UPDATED:'Sipariş güncellendi',SALE_SUBMITTED:'Sipariş onaya gönderildi',
+ SPARE_SALE_ACTIVATED:'Yedek parça siparişi onaysız kesinleştirildi',SHIPMENT_DETAILS_UPDATED:'Sevkiyat belge bilgileri güncellendi',SALE_RESPONSIBILITY_CHANGED:'Sipariş sorumlusu değiştirildi',DIRECT_SALE_ACTIVATED:'Onay gerektirmeyen sipariş kesinleştirildi',SALE_CREATED:'Sipariş oluşturuldu',SALE_UPDATED:'Sipariş güncellendi',SALE_SUBMITTED:'Sipariş onaya gönderildi',
  APPROVAL_APPROVED:'Sipariş onaylandı',APPROVAL_REJECTED:'Sipariş reddedildi',APPROVAL_REVISION_REQUESTED:'Düzeltme istendi',
  ACCESS_DENIED:'Yetkisiz erişim engellendi',MODULE_ACCESS_DENIED:'Ekran erişimi engellendi',
  CUSTOMER_TEST_STATUS_CHANGED:'Cari test durumu değiştirildi',CUSTOMER_CREATED:'Cari açıldı',CUSTOMER_UPDATED:'Cari güncellendi',CUSTOMER_DELETED:'Cari pasife alındı',CUSTOMER_NOTE_UPDATED:'Cari notu güncellendi',CUSTOMER_PURCHASING_SYNCED:'Cari satınalmadan güncellendi',PURCHASING_SUPPLIERS_SYNCED:'Satınalmadan tedarikçiler aktarıldı',

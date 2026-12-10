@@ -18,10 +18,12 @@ try {
  assert.equal(login.status,200);cookie=login.headers.getSetCookie().map(x=>x.split(';')[0]).join('; ');
  const {id}=await request('/customers','POST',{name:'Scope customer',riskLimit:10000},201);
  const product=await request('/products/parts','POST',{code:'SCOPE-TEST',name:'Scope part',partCategory:'STANDARD',unit:'Adet',unitPrice:10,vatRate:0,stockQuantity:100},201);
+ // Keep this approval regression on a machine fixture; spare orders now finalize immediately.
+ db.prepare("UPDATE products SET part_category='MACHINE' WHERE id=?").run(product.id);
  const adminCookie=cookie;
  const salesLogin=await fetch('http://local/api/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:'selin@celmak.com',password:'Celmak!2026'})});
  cookie=salesLogin.headers.getSetCookie().map(x=>x.split(';')[0]).join('; ');
- const orderInput={formName:'  Sarp Solaklar  ',customerId:id,orderKind:'SPARE_PART',paymentMethod:'SPLIT',paymentTermDays:30,downPayment:0,currency:'TRY',exchangeRate:1,approvalAssigneeId:2,items:[{productId:product.id,quantity:2,unitPrice:10,vatRate:0}],paymentSchedule:[{paymentType:'PROMISSORY_NOTE',dueDate:'2026-01-01',amount:20}]};
+ const orderInput={formName:'  Sarp Solaklar  ',customerId:id,orderKind:'MACHINE',paymentMethod:'SPLIT',paymentTermDays:30,downPayment:0,currency:'TRY',exchangeRate:1,approvalAssigneeId:2,items:[{productId:product.id,quantity:2,unitPrice:10,vatRate:0}],paymentSchedule:[{paymentType:'PROMISSORY_NOTE',dueDate:'2026-01-01',amount:20}]};
  const sale=await request('/sales','POST',orderInput,201);
  assert.equal((await request(`/sales/${sale.id}/detail`)).sale.formName,'Sarp Solaklar');
  await request(`/sales/${sale.id}`,'PUT',{...orderInput,formName:'Başka İsim'});

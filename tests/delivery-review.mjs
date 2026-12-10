@@ -24,8 +24,10 @@ try{
  assert.equal((await req(admin,'/dashboard')).totals.receivables,base.totals.receivables+0.01);
  const debtor=await customer('Delivery USD debtor');
  const product=await req(admin,'/products/parts','POST',{code:'DELIVERY-PART',name:'Delivery part',partCategory:'STANDARD',unit:'Adet',unitPrice:10,vatRate:0,stockQuantity:100},201);
+ // Keep this approval regression on a machine fixture; spare orders now finalize immediately.
+ db.prepare("UPDATE products SET part_category='MACHINE' WHERE id=?").run(product.id);
  await req(admin,'/products/parts','POST',{code:'INVALID-VAT',name:'Invalid VAT part',partCategory:'STANDARD',unit:'Adet',unitPrice:10,vatRate:5,stockQuantity:100},400);
- const sale=await req(sales,'/sales','POST',{formName:'Independent Form Name',customerId:debtor.id,orderKind:'SPARE_PART',paymentMethod:'TERM',paymentTermDays:30,downPayment:0,currency:'USD',exchangeRate:35,approvalAssigneeId:2,items:[{productId:product.id,quantity:1,unitPrice:10,vatRate:0}],paymentSchedule:[{dueDate:'2026-11-20',amount:10}]},201);
+ const sale=await req(sales,'/sales','POST',{formName:'Independent Form Name',customerId:debtor.id,orderKind:'MACHINE',paymentMethod:'TERM',paymentTermDays:30,downPayment:0,currency:'USD',exchangeRate:35,approvalAssigneeId:2,items:[{productId:product.id,quantity:1,unitPrice:10,vatRate:0}],paymentSchedule:[{dueDate:'2026-11-20',amount:10}]},201);
  await req(sales,`/sales/${sale.id}/submit`,'POST');
  const approval=(await req(admin,'/approvals')).find(a=>a.saleId===sale.id);
  assert.equal((await req(admin,'/dashboard')).totals.pendingApprovals,(await req(admin,'/notifications')).pendingApprovals);

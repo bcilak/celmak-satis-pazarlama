@@ -1,3 +1,4 @@
+import {permittedRecordTarget,type ResponsibilityScope} from "./responsibility.ts";
 import { db } from "./database.ts";
 import { recordLink } from "../src/recordLinks.ts";
 
@@ -26,6 +27,7 @@ export function notificationFeed(
   userId: number,
   limit: number,
   permissions: readonly string[] = ["SALES"],
+  user:{id:number;responsibilityScope?:ResponsibilityScope}={id:userId},
 ) {
   const rows = db
     .prepare(
@@ -99,7 +101,7 @@ export function notificationFeed(
         : saleNumber
           ? db.prepare("SELECT id FROM sales WHERE number=?").get(saleNumber)
           : undefined;
-    const link = sale ? recordLink("sale", sale.id, permissions) : null;
+    const link = permittedRecordTarget(user,sale ? recordLink("sale", sale.id, permissions) : null);
     return {
       ...n,
       title,

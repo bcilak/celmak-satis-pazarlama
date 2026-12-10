@@ -243,12 +243,13 @@ function PrintFrame({ title, fileName, children, shipment = false }: { title: st
 }
 
 type SaleDoc = {
+  paymentSummary?:{recorded:boolean;balanceTry:number|null;outstandingTry:number|null;creditTry:number|null};
   sale: {
     id: number; number: string; status: string; note?: string; paymentMethod: string; shortfallAmount?: number; shortfallPolicy?: string | null; overpaymentAmount?: number; overpaymentPolicy?: string | null; cardInstallments?: number | null; orderKind?: "MACHINE" | "SPARE_PART";
     subtotal: number; vatTotal: number; grandTotal: number; downPayment: number; advanceAmount: number;
     currency: string; exchangeRate: number; createdAt: string; orderDate?: string; approvedAt?: string | null;
     customerId: number; customerCode: string; customerName: string; customerIsTest?: number; customerTaxNumber?: string; customerTaxOffice?: string; customerPhone?: string; customerEmail?: string; customerCity?: string; customerDistrict?: string; customerAddress?: string;
-    formName?: string | null; createdBy: string; approvalAssignee?: string;
+    approvalRequired?:number;advanceAppliedTry?:number;responsibleUserId?:number;isForeign?:number;formName?: string | null; createdBy: string; approvalAssignee?: string;
   };
   items: { id: number; productId: number; code: string; name: string; unit: string; model?: string; productGroup?: string; quantity: number; unitPrice: number; vatRate: number; lineTotal: number; shippedQuantity: number; deliveredQuantity?:number; returnedQuantity: number }[];
   schedule: { id: number; sequenceNo: number; paymentType: string; dueDate: string; amount: number; paidAmount: number; currency: string; status: string; instrumentId?: number | null; instrumentNumber?: string | null; instrumentStatus?: string | null }[];
@@ -358,7 +359,8 @@ function SalePrintContent({id}:{id:string|undefined}) {
               <td rowSpan={2} className="of-payment">
                 <b>{method}{s.paymentMethod === "CREDIT_CARD" && s.cardInstallments && s.cardInstallments > 1 ? ` · ${s.cardInstallments} taksit` : ""}</b>
                 {s.downPayment > 0 && <span>Peşinat: {money(s.downPayment, cur)}</span>}
-                {s.advanceAmount > 0 && <span>Avanstan mahsup: {money(s.advanceAmount, cur)}</span>}
+                {data.paymentSummary?.recorded&&<span>Bakiye yalnızca bu siparişe bağlanan cari hareketlerden hesaplanır. Genel cari ödemeleri ve toplam bakiye cari ekstresinde izlenir.</span>}
+                {s.advanceAmount > 0 && <span>Avanstan mahsup: {money(s.advanceAmount, cur)} · TL bakiyeden {money(s.advanceAppliedTry??s.advanceAmount*s.exchangeRate)} · sipariş kuru {qty(s.exchangeRate)}</span>}
                 {installments.map((row) => (
                   <span key={row.id}>{row.sequenceNo}. vade tarihi: {shortDate(row.dueDate)} · {paymentMethodLabels[row.paymentType] || row.paymentType} · {money(row.amount, row.currency)}</span>
                 ))}
@@ -367,7 +369,7 @@ function SalePrintContent({id}:{id:string|undefined}) {
                 {data.amendments?.length ? <span className="of-note">Revize edildi: {data.amendments.map((a) => `${a.number} (${shortDate(a.amendmentDate)})`).join(", ")}</span> : null}
               </td>
               <td>TOPLAM</td><td className="num"><b>{money(s.grandTotal, cur)}</b></td></tr>
-            <tr className="of-tall"><td>BAKİYE:</td><td className="num">{money(remaining, cur)}</td></tr>
+            <tr className="of-tall"><td>{data.paymentSummary?.recorded?"BAKİYE (TL):":"PLANLANAN BAKİYE:"}</td><td className="num">{data.paymentSummary?.recorded?money(data.paymentSummary.outstandingTry??0):money(remaining, cur)}{(data.paymentSummary?.creditTry||0)>0&&<small>Siparişe bağlı alacak: {money(data.paymentSummary!.creditTry!)}</small>}</td></tr>
             <tr><td rowSpan={3} className="center of-last">{printedName.toLocaleUpperCase("tr-TR")} </td>
               <td rowSpan={3} className="of-approval of-last"><b>MÜŞTERİ ONAYI:</b></td>
               <td>ARA TOPLAM</td><td className="num">{money(s.subtotal, cur)}</td></tr>
@@ -909,11 +911,11 @@ export function SaleAmendPanel({ data, canAmend, onDone }: { data: SaleDoc; canA
           {error && <div className="error-box">{error}</div>}
           <div className="head-actions">
             <button type="button" className="mini-btn" onClick={() => {if(guard.dirty&&!window.confirm("Kaydedilmemiş revizyon değişiklikleri silinsin mi?"))return;guard.allowLeave();setOpen(false);}} disabled={busy}>Vazgeç</button>
-            <button className="primary-btn" disabled={busy || (!changed && planMode !== "REPLAN") || Boolean(invalid) || planInvalid || reason.trim().length < 3 || !lines.some((l) => l.quantity > 0)}>{busy ? "Kaydediliyor…" : "Revizyonu onaya gönder"}</button>
+            <button className="primary-btn" disabled={busy || (!changed && planMode !== "REPLAN") || Boolean(invalid) || planInvalid || reason.trim().length < 3 || !lines.some((l) => l.quantity > 0)}>{busy ? "Kaydediliyor…" : s.approvalRequired===0?"Revizyonu uygula":"Revizyonu onaya gönder"}</button>
           </div>
         </form>
       )}
-      {!open && !amendments.length && <p className="info-note pad">Bu sipariş henüz revize edilmedi.{canAmend ? " Bayi kalem veya fiyat değişikliği isterse “Siparişi revize et” ile güncelleyin; değişiklikler tekrar yönetici onayına gönderilir." : ""}</p>}
+      {!open && !amendments.length && <p className="info-note pad">Bu sipariş henüz revize edilmedi.{canAmend ? " Bayi kalem veya fiyat değişikliği isterse “Siparişi revize et” ile güncelleyin; kayıtlı onay kuralına göre işlem yapılır." : ""}</p>}
       {amendments.length > 0 && (
         <div className="compact-list amend-history">
           {amendments.map((a) => (

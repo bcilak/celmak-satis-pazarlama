@@ -1,4 +1,9 @@
 import {businessApiPath} from "./businessFilters";
+export class ApiError extends Error {
+  status:number;
+  data:unknown;
+  constructor(message:string,status:number,data:unknown){super(message);this.name='ApiError';this.status=status;this.data=data;}
+}
 async function request(path:string, options?:RequestInit):Promise<Response> {
   const baseUrl = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
   if(!options?.method || options.method === 'GET') {
@@ -19,7 +24,7 @@ async function request(path:string, options?:RequestInit):Promise<Response> {
   if(!response.ok){
     let data:{message?:string};
     try{data=await response.json();}catch{throw new Error(`Sunucudan beklenmeyen yanıt alındı (${response.status}). Lütfen yeniden deneyin.`);}
-    throw new Error(data.message||"İşlem tamamlanamadı.");
+    throw new ApiError(data.message||"İşlem tamamlanamadı.",response.status,data);
   }
   return response;
 }

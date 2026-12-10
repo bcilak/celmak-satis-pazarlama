@@ -308,3 +308,9 @@
 
 .order-sort-select { min-width: 0; max-width: 100%; flex: 0 1 330px; }
 .order-sort-select select { min-width: 0; max-width: 100%; width: 100%; }
+
+@media(max-width:540px){
+  .topbar .top-actions{width:100%;min-width:0;flex-shrink:1;gap:8px;}
+  .top-actions>.field{flex:1 1 140px;min-width:0;}
+  .top-actions>.field select{width:100%;min-width:0;max-width:100%;}
+}

@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+const dir=mkdtempSync(join(tmpdir(),'celmak-spare-direct-'));
+process.env.DATA_DIR=dir;process.env.CELMAK_IN_PROCESS_TEST='true';
+const {app}=await import('../server/index.ts');
+const {db}=await import('../server/database.ts');
+const {createLocalFetch}=await import('./in-process-api.mjs');
+const fetch=createLocalFetch(app);
+const user=db.prepare("SELECT id FROM users WHERE role='SALES' LIMIT 1").get().id;
+async function call(path,body,status=200,key){
+ const r=await fetch('http://local/api'+path,{method:body===undefined?'GET':'POST',headers:{'content-type':'application/json','x-user-id':String(user),...(key?{'Idempotency-Key':key}:{})},...(body===undefined?{}:{body:JSON.stringify(body)})});
+ const result=await r.json();assert.equal(r.status,status,JSON.stringify(result));return result;
+}
+try{
+ const c=await call('/customers',{name:'Direct spare buyer',riskLimit:100000},201);
+ const p=await call('/products/custom',{name:'Direct spare fixture',orderKind:'SPARE_PART',unit:'Adet',vatRate:20},201);
+ // No active manager is required, and no approval/approval notification is created.
+ db.prepare("UPDATE users SET active=0 WHERE role='ADMIN'").run();
+ const payload={customerId:c.id,orderKind:'SPARE_PART',formName:'Manual seller',paymentMethod:'CHECK',paymentTermDays:30,downPayment:0,instrumentType:'CHECK',instrumentCount:1,paymentSchedule:[{paymentType:'CHECK',dueDate:'2027-01-31',amount:120}],items:[{productId:p.id,quantity:1,unitPrice:120,vatRate:20}]};
+ const first=await call('/sales',payload,201,'a50405fa-7d7f-47dc-974b-710208949322');
+ assert.equal(db.prepare('SELECT status FROM sales WHERE id=?').get(first.id).status,'APPROVED');
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM approvals WHERE entity_id=?').get(first.id).n,0);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM notifications WHERE approval_id IS NOT NULL').get().n,0);
+ assert.equal(db.prepare('SELECT balance FROM customers WHERE id=?').get(c.id).balance,120);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM negotiable_instruments WHERE sale_id=?').get(first.id).n,1);
+ const advanceBuyer=await call('/customers',{name:'Direct spare advance buyer',riskLimit:100000},201);
+ db.prepare('UPDATE customers SET balance=-240 WHERE id=?').run(advanceBuyer.id);
+ const advancePayload={...payload,customerId:advanceBuyer.id,advanceAmount:120,paymentMethod:'TERM',instrumentCount:0,paymentSchedule:undefined};
+ const prepaid=await call('/sales',advancePayload,201,'eb4b514b-2cad-4f3e-a185-2ce339963bcc');
+ assert.equal(db.prepare('SELECT balance FROM customers WHERE id=?').get(advanceBuyer.id).balance,-120);
+ assert.equal(db.prepare('SELECT status FROM sales WHERE id=?').get(prepaid.id).status,'APPROVED');
+ await call('/sales',advancePayload,201,'eb4b514b-2cad-4f3e-a185-2ce339963bcc');
+ assert.equal(db.prepare('SELECT balance FROM customers WHERE id=?').get(advanceBuyer.id).balance,-120);
+ await call('/sales',{...advancePayload,advanceAmount:240,items:[{...payload.items[0],quantity:2}]},400);
+ const walkIn=await call('/customers',{name:'Walk in spare buyer',riskLimit:100000},201);
+ const immediate={...payload,customerId:walkIn.id,paymentMethod:'CASH',instrumentCount:0,paymentSchedule:undefined,immediateShipment:true,recipientName:'Walk in recipient'};
+ await call('/sales',{...immediate,recipientName:undefined},400);
+ const handed=await call('/sales',immediate,201,'94e80d38-1796-4a45-8901-7cf7cb543fdc');
+ const shipment=db.prepare('SELECT * FROM shipments WHERE sale_id=?').get(handed.id);
+ assert.equal(shipment.status,'DELIVERED');assert.equal(shipment.recipient_name,'Walk in recipient');
+ assert.equal(shipment.actual_date,shipment.planned_date);
+ assert.equal(db.prepare('SELECT quantity FROM shipment_items WHERE shipment_id=?').get(shipment.id).quantity,1);
+ assert.equal(db.prepare('SELECT balance FROM customers WHERE id=?').get(walkIn.id).balance,0);
+ await call('/sales',immediate,201,'94e80d38-1796-4a45-8901-7cf7cb543fdc');
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM shipments WHERE sale_id=?').get(handed.id).n,1);
+ const orders=await call('/sales');
+ assert.equal(orders.find(x=>x.id===handed.id).fulfillmentStatus,'DELIVERED');
+ assert.equal(orders.find(x=>x.id===first.id).fulfillmentStatus,'NOT_SHIPPED');
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM shipments WHERE sale_id=?').get(first.id).n,0);
+ const firstLine=db.prepare('SELECT id,product_id FROM sale_items WHERE sale_id=?').get(first.id);
+ const plan=Number(db.prepare("INSERT INTO shipments (sale_id,customer_id,planned_date,delivery_address,created_by) VALUES (?,?,'2027-01-31','Test delivery',?)").run(first.id,c.id,user).lastInsertRowid);
+ db.prepare('INSERT INTO shipment_items (shipment_id,sale_item_id,product_id,quantity) VALUES (?,?,?,0.5)').run(plan,firstLine.id,firstLine.product_id);
+ assert.equal((await call('/sales')).find(x=>x.id===first.id).fulfillmentStatus,'PLANNED');
+ db.prepare("UPDATE shipments SET status='DELIVERED' WHERE id=?").run(plan);
+ assert.equal((await call('/sales')).find(x=>x.id===first.id).fulfillmentStatus,'PARTIAL');
+ db.prepare("UPDATE shipments SET status='CANCELLED' WHERE id=?").run(plan);
+ assert.equal((await call('/sales')).find(x=>x.id===first.id).fulfillmentStatus,'NOT_SHIPPED');
+ const replay=await call('/sales',payload,201,'a50405fa-7d7f-47dc-974b-710208949322');assert.equal(replay.id,first.id);
+ await call(`/sales/${first.id}/submit`,{},409);
+ assert.equal(db.prepare('SELECT balance FROM customers WHERE id=?').get(c.id).balance,120);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM negotiable_instruments WHERE sale_id=?').get(first.id).n,1);
+ console.log('PASS: spare orders need no manager, post debt and instruments immediately, and resist duplicate submission/replay.');
+}finally{db.close();rmSync(dir,{recursive:true,force:true});}

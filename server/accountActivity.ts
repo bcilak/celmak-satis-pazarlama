@@ -1,6 +1,6 @@
 import { normalizeSearch } from "../src/search.ts";
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
-export type ActivityFilters = {scope?:"REAL"|"TEST"|"ALL";market?:"ALL"|"DOMESTIC"|"FOREIGN";orderKind?:"ALL"|"MACHINE"|"SPARE_PART";customerId?:number;from?:string;to?:string;kind?:string;method?:string;search?:string;page:number};
+export type ActivityFilters = {customerPredicate?:string;scope?:"REAL"|"TEST"|"ALL";market?:"ALL"|"DOMESTIC"|"FOREIGN";orderKind?:"ALL"|"MACHINE"|"SPARE_PART";customerId?:number;from?:string;to?:string;kind?:string;method?:string;search?:string;page:number};
 export function accountActivity(db:DatabaseSync, filter:ActivityFilters, exportAll=false) {
   db.function("activity_search",{deterministic:true},value=>normalizeSearch(String(value??"")));
   const customerWhere=filter.customerId ? "WHERE at.customer_id=?" : "";
@@ -39,7 +39,7 @@ export function accountActivity(db:DatabaseSync, filter:ActivityFilters, exportA
     LEFT JOIN sales s ON s.id=ni.sale_id LEFT JOIN users u ON u.id=im.created_by
     ${filter.customerId ? "WHERE ni.customer_id="+filter.customerId : ""}
   )`;
-  const scope=`(${filter.scope === "ALL" ? "1=1" : `is_test=${filter.scope === "TEST" ? 1 : 0}`}) AND (${filter.market==="FOREIGN"?"is_foreign=1":filter.market==="DOMESTIC"?"is_foreign=0":"1=1"})`;
+  const scope=`(${filter.customerPredicate||'1=1'}) AND (${filter.scope === "ALL" ? "1=1" : `is_test=${filter.scope === "TEST" ? 1 : 0}`}) AND (${filter.market==="FOREIGN"?"is_foreign=1":filter.market==="DOMESTIC"?"is_foreign=0":"1=1"})`;
   const conditions:string[]=[`customerId IN (SELECT id FROM customers WHERE ${scope})`];
   if(filter.orderKind&&filter.orderKind!=="ALL"){conditions.push("orderKind=?");params.push(filter.orderKind);}
   if(filter.from){conditions.push('date>=?');params.push(filter.from);}

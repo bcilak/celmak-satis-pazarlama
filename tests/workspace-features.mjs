@@ -74,6 +74,8 @@ try {
     },
     201,
   );
+  // Approval fixture remains a machine order.
+  db.prepare("UPDATE products SET part_category='MACHINE' WHERE id=?").run(product.id);
   const today = businessToday(),
     due = new Date(Date.parse(today + "T12:00:00Z") + 3 * 86400000)
       .toISOString()
@@ -81,7 +83,7 @@ try {
   const input = {
     customerId: customer.id,
     formName: "Form Person",
-    orderKind: "SPARE_PART",
+    orderKind: "MACHINE",
     paymentMethod: "CHECK",
     instrumentType: "CHECK",
     instrumentCount: 1,
@@ -116,6 +118,7 @@ try {
   assert.ok(!group(shipBoard, "drafts"));
   await req(shipping,`/sales/${sale.id}/shipment-plan`,'GET',undefined,409);
   const kg=await req(admin,'/products/parts','POST',{code:'WORK-KG',name:'Weight product',partCategory:'STANDARD',unit:'kg',unitPrice:5,vatRate:0,stockQuantity:100},201);
+  db.prepare("UPDATE products SET part_category='MACHINE' WHERE id=?").run(kg.id);
   await req(sales,`/sales/${sale.id}`,'PUT',{...input,items:[...input.items,{productId:kg.id,quantity:2,unitPrice:5,vatRate:0}],paymentSchedule:[{dueDate:due,amount:30}]});
   await req(sales, `/sales/${sale.id}/submit`, "POST");
   const approval = (await req(admin, "/approvals")).find(
@@ -281,7 +284,7 @@ try {
   const source = {
     sale: {
       customerId: 12,
-      orderKind: "SPARE_PART",
+      orderKind: "MACHINE",
       currency: "USD",
       exchangeRate: 30,
       formName: "Old Name",

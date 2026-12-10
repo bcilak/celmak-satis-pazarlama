@@ -45,6 +45,7 @@ export function UserForm({ initial, currentUserId, onSaved, onCancel, onBusyChan
   const [name, setName] = useState(initial?.name || "");
   const [email, setEmail] = useState(initial?.email || "");
   const [role, setRole] = useState<Role>(initial?.role || "SALES");
+  const [responsibilityScope,setResponsibilityScope]=useState(initial?.responsibilityScope||"ALL");
   const [active, setActive] = useState(initial?.active ?? true);
   const [password, setPassword] = useState(() => (initial ? "" : generatePassword()));
   const [busy, setBusy] = useState(false);
@@ -58,8 +59,8 @@ export function UserForm({ initial, currentUserId, onSaved, onCancel, onBusyChan
     setError("");
     try {
       const result = initial
-        ? await api<{ message: string }>(`/admin/users/${initial.id}`, { method: "PUT", body: JSON.stringify({ name, email, role, active }) })
-        : await api<{ message: string; id: number }>("/admin/users", { method: "POST", body: JSON.stringify({ name, email, role, password }) });
+        ? await api<{ message: string }>(`/admin/users/${initial.id}`, { method: "PUT", body: JSON.stringify({ name, email, role, active,responsibilityScope:role==="SALES"?responsibilityScope:"ALL" }) })
+        : await api<{ message: string; id: number }>("/admin/users", { method: "POST", body: JSON.stringify({ name, email, role, password,responsibilityScope:role==="SALES"?responsibilityScope:"ALL" }) });
       onSaved(result.message, "id" in result ? (result as { id: number }).id : initial?.id);
     } catch (err) {
       setError((err as Error).message);
@@ -82,6 +83,7 @@ export function UserForm({ initial, currentUserId, onSaved, onCancel, onBusyChan
           {self && <small>Kendi rolünüzü değiştiremezsiniz.</small>}
           {initial && !self && role !== initial.role && <small className="warn-text">Rol değişince özel ekran yetkileri sıfırlanır; yeni rolün varsayılan ekranları açılır.</small>}
         </label>
+        {role==="SALES"&&<label className="field"><span>Sorumluluk alanı</span><select disabled={self} value={responsibilityScope} onChange={e=>setResponsibilityScope(e.target.value as "ALL"|"FOREIGN"|"SPARE_PART")}><option value="ALL">Standart satış</option><option value="FOREIGN">Yurt dışı sorumlusu</option><option value="SPARE_PART">Yedek parça sorumlusu</option></select><small>Sipariş, ödeme ve sevkiyat erişimi sunucuda bu alana göre sınırlanır. Ortak carinin toplam bakiyesi gösterilir.</small></label>}
         {initial ? (
           <label className="field">
             <span>Durum</span>

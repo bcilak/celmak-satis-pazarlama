@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import {mkdtempSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';
 import {businessApiPath,businessLink,businessQuery} from '../src/businessFilters.ts';
+assert.equal(businessApiPath('/shipment-plans','?market=FOREIGN&orderKind=SPARE_PART'),'/shipment-plans?market=FOREIGN&orderKind=SPARE_PART');
+assert.equal(businessLink('/sevkiyatlar/yeni','?market=FOREIGN&orderKind=SPARE_PART'),'/sevkiyatlar/yeni?market=FOREIGN&orderKind=SPARE_PART');
 assert.equal(businessApiPath('/sales?sort=DATE_DESC','?market=FOREIGN&orderKind=SPARE_PART'),'/sales?sort=DATE_DESC&market=FOREIGN&orderKind=SPARE_PART');
 assert.equal(businessApiPath('/sales/1/detail','?market=FOREIGN'),'/sales/1/detail');
 assert.equal(businessLink('/satislar?customerId=4','?market=FOREIGN&orderKind=SPARE_PART'),'/satislar?customerId=4&market=FOREIGN&orderKind=SPARE_PART');
@@ -20,7 +22,7 @@ try{
  const orders=[];
  for(const [customer,kind,price] of [[home,'MACHINE',120],[home,'SPARE_PART',240],[foreign,'MACHINE',360],[foreign,'SPARE_PART',480],[test,'SPARE_PART',960]]){
   const sale=await call('/sales','POST',{customerId:customer.id,orderKind:kind,formName:'Manual name',paymentMethod:'CASH',paymentTermDays:30,downPayment:0,orderDate:'2026-12-01',approvalAssigneeId:2,items:[{productId:kind==='MACHINE'?machine.id:part.id,quantity:1,unitPrice:price,vatRate:20}]},1,201);
-  await call(`/sales/${sale.id}/submit`,'POST',undefined,1);const approval=(await call('/approvals?scope=ALL')).find(a=>a.saleId===sale.id&&a.status==='PENDING');await call(`/approvals/${approval.id}/decision`,'POST',{decision:'APPROVED'});
+  if(kind==='MACHINE'&&customer.id!==foreign.id){await call(`/sales/${sale.id}/submit`,'POST',undefined,1);const approval=(await call('/approvals?scope=ALL')).find(a=>a.saleId===sale.id&&a.status==='PENDING');await call(`/approvals/${approval.id}/decision`,'POST',{decision:'APPROVED'});}
   const detail=await call(`/sales/${sale.id}/detail`);const shipment=await call('/shipments','POST',{saleId:sale.id,plannedDate:'2026-12-01',deliveryAddress:'Depo',items:[{saleItemId:detail.items[0].id,quantity:1}]},2,201);
   await call(`/shipments/${shipment.id}/status`,'POST',{status:'DELIVERED',actualDate:'2026-12-01',recipientName:'Alıcı'});
   orders.push({id:sale.id,shipment:shipment.id,customer:customer.id,kind,price});
@@ -32,7 +34,7 @@ try{
  }
  const filter='market=FOREIGN&orderKind=SPARE_PART';
  assert.equal((await call('/instruments?'+filter)).length,1);
- assert.equal((await call('/approvals?'+filter)).length,1);
+ assert.equal((await call('/approvals?'+filter)).length,0);
  assert.equal((await call('/e-documents?'+filter)).length,2);
  assert.equal((await call('/e-documents?'+filter+'&scope=ALL')).length,4);
  const search=await call('/search?q=FILTER&'+filter);assert.equal(search.groups.find(g=>g.key==='instruments').count,1);

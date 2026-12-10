@@ -14,8 +14,10 @@ async function login(email){const r=await fetch('http://local/api/auth/login',{m
 try{
  const admin=await login('mehmet@celmak.com'),sales=await login('selin@celmak.com'),shippingUser=await login('ali@celmak.com');
  const product=await req(admin,'/products/parts','POST',{code:'NEW-TEST',name:'Test',partCategory:'STANDARD',unit:'Adet',unitPrice:10,vatRate:0,stockQuantity:100},201);
+ // Keep this approval regression on a machine fixture; spare orders now finalize immediately.
+ db.prepare("UPDATE products SET part_category='MACHINE' WHERE id=?").run(product.id);
  const customer=async(name)=>req(admin,'/customers','POST',{name,riskLimit:10000},201);
- const payload=(id)=>({customerId:id,orderKind:'SPARE_PART',paymentMethod:'SPLIT',paymentTermDays:30,downPayment:0,currency:'TRY',exchangeRate:1,approvalAssigneeId:2,items:[{productId:product.id,quantity:1,unitPrice:10,vatRate:0}],paymentSchedule:[{paymentType:'CREDIT_CARD',dueDate:'2026-01-01',amount:9}]});
+ const payload=(id)=>({customerId:id,orderKind:'MACHINE',paymentMethod:'SPLIT',paymentTermDays:30,downPayment:0,currency:'TRY',exchangeRate:1,approvalAssigneeId:2,items:[{productId:product.id,quantity:1,unitPrice:10,vatRate:0}],paymentSchedule:[{paymentType:'CREDIT_CARD',dueDate:'2026-01-01',amount:9}]});
  const approve=async(id)=>{await req(sales,`/sales/${id}/submit`,'POST');const queue=await req(admin,'/approvals');const a=queue.find(x=>x.saleId===id&&x.status==='PENDING');await req(admin,`/approvals/${a.id}/decision`,'POST',{decision:'APPROVED'});};
  const multi=await customer('Card transfer and note');
  const multiOrder=await req(sales,'/sales','POST',{...payload(multi.id),items:[{productId:product.id,quantity:1,unitPrice:7,vatRate:0}],paymentSchedule:[{paymentType:'CREDIT_CARD',dueDate:'2026-12-01',amount:3},{paymentType:'OPEN_ACCOUNT',dueDate:'2026-12-02',amount:1},{paymentType:'PROMISSORY_NOTE',dueDate:'2026-12-03',amount:3}]},201);
@@ -164,8 +166,8 @@ try{
  await req(admin,'/e-documents','POST',{documentType:'E_INVOICE',sourceType:'SALE',sourceId:999999},404);
  await req(admin,'/e-documents','POST',{documentType:'E_INVOICE',sourceType:'SALE',sourceId:initial.id},409);
  await req(admin,'/configuration/edocument.provider','PUT',{value:'LOGO'});
- await req(admin,'/e-documents','POST',{documentType:'E_INVOICE',sourceType:'SALE',sourceId:extra.id},201);
- await req(admin,'/e-documents','POST',{documentType:'E_INVOICE',sourceType:'SALE',sourceId:extra.id},409);
+ await req(admin,'/e-documents','POST',{documentType:'E_INVOICE',sourceType:'SALE',sourceId:extra.id},501);
+ await req(admin,'/e-documents','POST',{documentType:'E_INVOICE',sourceType:'SALE',sourceId:extra.id},501);
  console.log('PASS: partial receipt reversal, reopening schedule, instrument receipt protection, repeated bounce/recovery, FX collection balance, document source and duplicate validation');
  // Unified statement: partial delivery uses order price, not current catalog price.
  const beforeActivity=(await req(admin,`/customers/${multi.id}/ledger`)).customer.balance;
@@ -244,6 +246,7 @@ try{
 
  const pennyCustomer=await customer('Return rounding');const pennyProducts=[product];
  for(const code of ['PENNY-B','PENNY-C'])pennyProducts.push(await req(admin,'/products/parts','POST',{code,name:'Penny '+code,partCategory:'STANDARD',unit:'Adet',unitPrice:0.01,vatRate:0,stockQuantity:10},201));
+ db.prepare("UPDATE products SET part_category='MACHINE' WHERE code IN ('PENNY-B','PENNY-C')").run();
  const pennyOrder=await req(sales,'/sales','POST',{...payload(pennyCustomer.id),paymentMethod:'CASH',paymentSchedule:undefined,items:pennyProducts.map(item=>({productId:item.id,quantity:2,unitPrice:0.01,vatRate:0}))},201);await approve(pennyOrder.id);
  const pennyDetail=await req(admin,`/sales/${pennyOrder.id}/detail`);
  const pennyShipment=await req(admin,'/shipments','POST',{saleId:pennyOrder.id,plannedDate:'2026-11-20',deliveryAddress:'Penny test depot',items:pennyDetail.items.map(item=>({saleItemId:item.id,quantity:1}))},201);

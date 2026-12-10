@@ -50,7 +50,9 @@ try {
  const products=await request(sales,'/products');assert.equal(products.find(x=>x.id===part.id).partCategory,'STANDARD');
  const assignees=await request(sales,'/approval-assignees');const manager=assignees.find(x=>x.email==='mehmet@celmak.com');
  // Fiyatlar KDV DAHİL gönderilir: 120.000 (KDV %20 dahil) → 100.000 + 20.000 KDV.
- const payload={customerId,orderKind:'SPARE_PART',advanceAmount:120000,paymentMethod:'TERM',paymentTermDays:30,downPayment:0,currency:'TRY',exchangeRate:1,approvalAssigneeId:manager.id,note:'Parça siparişi',items:[{productId:part.id,quantity:1,unitPrice:120000,vatRate:20}]};
+ const machine=products.find(x=>x.partCategory==='MACHINE');
+ const baselineMachine=await request(sales,'/products/custom','POST',{name:'Approval workflow fixture machine',orderKind:'MACHINE',vatRate:20},201);
+ const payload={customerId,orderKind:'MACHINE',advanceAmount:120000,paymentMethod:'TERM',paymentTermDays:30,downPayment:0,currency:'TRY',exchangeRate:1,approvalAssigneeId:manager.id,note:'Parça siparişi',items:[{productId:baselineMachine.id,quantity:1,unitPrice:120000,vatRate:20}]};
  const sale=await request(sales,'/sales','POST',payload,201);
  assert.equal(sale.grandTotal,120000,'KDV fiyatın üzerine eklenmemeli');assert.equal(sale.subtotal,100000);assert.equal(sale.vatTotal,20000);
  await request(sales,'/sales','POST',{...payload,items:[{...payload.items[0],vatRate:18}]},400);
@@ -67,7 +69,6 @@ try {
  assert.equal(await balance(),-1880000,'Avans yeniden tahsil edilmemeli');
  await request(admin,`/approvals/${approval.id}/decision`,'POST',{decision:'APPROVED'},409);
  await request(sales,`/sales/${sale.id}`,'PUT',payload,409);
- const machine=products.find(x=>x.partCategory==='MACHINE');
  const mixed={...payload,orderKind:'MACHINE',advanceAmount:80000,paymentMethod:'CASH',downPayment:20000,items:[{productId:machine.id,quantity:1,unitPrice:110000,vatRate:10}]};
  const second=await request(sales,'/sales','POST',mixed,201);
  await request(sales,`/sales/${second.id}/submit`,'POST');approval=await approvalFor(second.id);
@@ -76,8 +77,8 @@ try {
  const partial=await request(sales,'/sales','POST',{...payload,advanceAmount:60000,paymentSchedule:[{dueDate:'2026-12-01',amount:60000}]},201);
  detail=await request(admin,`/sales/${partial.id}/detail`);assert.equal(detail.schedule[0].amount,60000);
  await request(sales,'/sales','POST',{...payload,advanceAmount:2000000},400);
- await request(sales,'/sales','POST',{...payload,items:[mixed.items[0]]},400);
- await request(sales,'/sales','POST',{...payload,orderKind:'MACHINE'},400);
+ await request(sales,'/sales','POST',{...payload,items:[{...payload.items[0],productId:part.id}]},400);
+ await request(sales,'/sales','POST',{...payload,orderKind:'SPARE_PART'},400);
  // Two drafts can use the same available balance; the second must be rejected after the first consumes it.
  const large={...payload,advanceAmount:1200000,items:[{...payload.items[0],quantity:10}]};
  const a=await request(sales,'/sales','POST',large,201),b=await request(sales,'/sales','POST',large,201);

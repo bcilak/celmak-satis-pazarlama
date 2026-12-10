@@ -6,7 +6,7 @@ import { api } from "./api";
 import { MoneyInput } from "./OrderTools";
 import { money } from "./types";
 
-export type AdvanceReceipt = {
+export type AdvanceReceipt = {canEdit?:boolean;
   id: number; number: string; method: string; receiptDate: string; amount: number; currency: string; exchangeRate: number; tryAmount: number;
   reference?: string | null; note?: string | null; createdBy?: string | null;
 };
@@ -119,7 +119,7 @@ export function AdvanceCorrections({ customerId, receipts, opening, canEdit, onS
           <div className="advance-entry" key={r.id}>
             <span><b><NavLink className="record-link" to={`/tahsilatlar?customerId=${customerId}&receiptId=${r.id}#tahsilat-${r.id}`}>{r.number}</NavLink> · {methodLabels[r.method] || r.method}</b><small>{dateText(r.receiptDate)}{r.reference ? ` · ${r.reference}` : ""}{r.note ? ` · ${r.note}` : ""}{r.createdBy ? ` · ${r.createdBy}` : ""}</small></span>
             <strong>{money(r.amount, r.currency)}{r.currency !== "TRY" && <small>{money(r.tryAmount)}</small>}</strong>
-            {canEdit && editing !== `r-${r.id}` && <span className="head-actions"><button type="button" className="mini-btn" disabled={busy} onClick={() => startReceipt(r)}><Pencil /> Düzelt</button><button type="button" className="mini-btn" disabled={busy} onClick={() => cancelReceipt(r)}><Undo2 /> İptal et</button></span>}
+            {canEdit && r.canEdit!==false && editing !== `r-${r.id}` && <span className="head-actions"><button type="button" className="mini-btn" disabled={busy} onClick={() => startReceipt(r)}><Pencil /> Düzelt</button><button type="button" className="mini-btn" disabled={busy} onClick={() => cancelReceipt(r)}><Undo2 /> İptal et</button></span>}
             {editing === `r-${r.id}` && editor(r)}
           </div>
         ))}
