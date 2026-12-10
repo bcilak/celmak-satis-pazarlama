@@ -121,6 +121,23 @@ Parola sıfırlama e-posta entegrasyonu bağlı değilken yönetici geçici paro
   Parola sıfırlama bağlantısı uygulama loguna (`docker compose logs`) yazılır.
 - **`celmak-data` volume'ünü düzenli yedekleyin** — tüm veri oradaki `celmak.db`
   dosyasındadır.
+- **Satınalma tedarikçi aktarımı (isteğe bağlı):** Cariler ekranındaki
+  "Satınalmadan tedarikçileri çek" işlevi için env dosyasına iki değer girin:
+  - `PURCHASING_API_URL` — satınalma uygulamasının adresi. Satınalma aynı
+    sunucuda çalışıyorsa `http://127.0.0.1:5002`, değilse
+    `https://celmaksatinalma.altikodtech.com.tr`. Bu uygulama Docker
+    konteynerinde çalışıyorsa `127.0.0.1` konteynerin kendisini gösterir; bu
+    durumda HTTPS adresini kullanın.
+  - `PURCHASING_API_KEY` — satınalma tarafında tanımlı API anahtarıyla aynı değer.
+    Yalnızca sunucuda kullanılır, tarayıcıya gönderilmez; env dosyasını gizli tutun.
+
+  İkisinden biri boşsa işlev kapalıdır ve ekran bunu kullanıcıya söyler. İşlemi
+  yalnızca yönetici ve muhasebe rolleri yapabilir; cari bakiyeleri, risk limiti,
+  vade ve hareketler bu aktarımda hiç değişmez. Eşleşen caride yalnızca boş alanlar
+  doldurulur; dolu bilgilerin (ünvan dahil) üzerine yazılmaz. Yalnızca cari kodu aynı olan
+  cariler otomatik eşleştirilmez, kullanıcıya sorulur. Gerekli tablo uygulama açılışında
+  otomatik oluşturulur. Değeri girdikten sonra uygulamayı yeniden başlatın
+  (`docker compose up -d` veya `systemctl restart celmak`).
 
 ---
 

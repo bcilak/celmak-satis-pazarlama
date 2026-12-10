@@ -16,7 +16,7 @@ export function accountActivity(db:DatabaseSync, filter:ActivityFilters, exportA
     FROM ledger at JOIN customers c ON c.id=at.customer_id
     LEFT JOIN receipts r ON at.source_type IN ('RECEIPT','RECEIPT_REVERSAL') AND r.id=at.source_id
     LEFT JOIN instrument_movements im ON at.source_type='INSTRUMENT_MOVEMENT' AND im.id=at.source_id
-    LEFT JOIN negotiable_instruments ni ON ni.id=CASE WHEN at.source_type IN ('INSTRUMENT_RECEIVED','INSTRUMENT_ENDORSE','INSTRUMENT_ENDORSE_REVERSAL') THEN at.source_id ELSE im.instrument_id END
+    LEFT JOIN negotiable_instruments ni ON ni.id=CASE WHEN at.source_type IN ('INSTRUMENT_RECEIVED','INSTRUMENT_ENDORSE','INSTRUMENT_ENDORSE_REVERSAL','LEGACY_INSTRUMENT') THEN at.source_id ELSE im.instrument_id END
     LEFT JOIN sale_returns sr ON at.source_type='SALE_RETURN' AND sr.id=at.source_id
     LEFT JOIN sale_amendments am ON at.source_type='SALE_AMENDMENT' AND am.id=at.source_id
     LEFT JOIN sales s ON s.id=CASE WHEN at.source_type IN ('SALE','DOWN_PAYMENT','CASH_SALE','CARD_SALE') THEN at.source_id ELSE COALESCE(r.sale_id,ni.sale_id,sr.sale_id,am.sale_id) END

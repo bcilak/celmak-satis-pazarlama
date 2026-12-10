@@ -19,8 +19,9 @@ import { SavedViews } from "./SavedViews";
 import { GlobalSearch, WorkCenter } from "./Workspace";
 import { auditActionLabel as actionLabel, auditEntityLabel } from "./auditPresentation";
 import { canReadCustomerHistory, isOpenCustomerSchedule, remainingScheduleAmount, isReceivedPayment } from "./customerFinance";
-import { Info as StatusInfo } from "lucide-react";
+import { Info as StatusInfo, Undo2 } from "lucide-react";
 import { transactionTypeLabel } from "./transactionLabels";
+import { endorsementImpact, supplierBalanceText } from "./endorsementImpact";
 import { shipmentEditValues, type ShipmentEditValues } from "./shipmentFormState";
 import { instrumentGroupKey, matchesInstrumentCustomer, instrumentScope, updateInstrumentFinder } from "./instrumentFinder";
 import { addBusinessDays, businessToday as istanbulToday } from "./businessDate";
@@ -87,10 +88,12 @@ import {
 import { api, apiFile } from "./api";
 import { CheckAdvanceForm, CheckAdvanceHistory } from "./CheckAdvances";
 import { CustomerImport } from "./CustomerImport";
+import { SupplierSync } from "./SupplierSync";
 import { CustomerPicker } from "./CustomerPicker";
 import { UnbackedReport } from "./UnbackedReport";
 import { NotificationBell } from "./NotificationBell";
 import { AdvanceCorrections, type AdvanceReceipt, type OpeningBalance } from "./AdvanceCorrections";
+import { LegacyPeriod } from "./LegacyPeriod";
 import { OpeningBalanceImport } from "./OpeningBalanceImport";
 import { ForcedPasswordChange, PasswordChangeForm, TemporaryPasswordForm, UserForm } from "./UserManagement";
 import {
@@ -366,6 +369,7 @@ function App() {
             <Route path="/musteriler" element={guard("CUSTOMERS",<Customers user={session.currentUser} />)} />
             <Route path="/musteriler/yeni" element={guard("CUSTOMERS",<NewCustomer />)} />
             <Route path="/musteriler/ice-aktar" element={guard("CUSTOMERS",<CustomerImport />)} />
+            <Route path="/musteriler/satinalma-tedarikcileri" element={guard("CUSTOMERS",["ADMIN","ACCOUNTING"].includes(session.currentUser.role)?<SupplierSync />:<Empty title="Erişim yok" text="Satınalmadan tedarikçi aktarımını yönetici veya muhasebe yapabilir."/>)} />
             <Route path="/musteriler/acilis-bakiyesi" element={guard("CUSTOMERS",["ADMIN","ACCOUNTING"].includes(session.currentUser.role)?<OpeningBalanceImport />:<Empty title="Erişim yok" text="Açılış bakiyesi aktarımını yönetici veya muhasebe yapabilir."/>)} />
             <Route path="/musteriler/:id/duzenle" element={guard("CUSTOMERS",<NewCustomer key="edit" />)} />
             <Route path="/musteriler/:id" element={guard("CUSTOMERS",<CustomerDetail user={session.currentUser} />)} />
@@ -664,6 +668,12 @@ function Customers({ user }: { user: User }) {
               <NavLink className="mini-btn" to="/musteriler/acilis-bakiyesi">
                 <CircleDollarSign />
                 Açılış bakiyesi aktar
+              </NavLink>
+            )}
+            {["ADMIN", "ACCOUNTING"].includes(user.role) && (
+              <NavLink className="mini-btn" to="/musteriler/satinalma-tedarikcileri">
+                <PackageCheck />
+                Satınalmadan tedarikçileri çek
               </NavLink>
             )}
             <NavLink className="mini-btn" to="/musteriler/ice-aktar">
@@ -1078,6 +1088,8 @@ function CustomerDetail({user}:{user:User}) {
   const overdueTry=overdueSchedules.reduce((sum,x)=>sum+remainingScheduleAmount(x)*x.exchangeRate,0);
   const receivedPayments=ledger.transactions.filter(isReceivedPayment);
   const lastReceipt=receivedPayments[0];
+  const canSeeLegacy=["ADMIN","ACCOUNTING","AUDITOR"].includes(user.role);
+  const openLegacy=()=>{setTab("legacy");document.getElementById("cari-detay-sekmeleri")?.scrollIntoView({behavior:"smooth"});};
   return (
     <>
       <PageHead
@@ -1102,6 +1114,7 @@ function CustomerDetail({user}:{user:User}) {
             {canOpenModule(user,"INSTRUMENTS")&&<NavLink className="mini-btn" to={`/kiymetli-evrak?filtre=ALL&cariId=${c.id}`}>
               Kıymetli evrak
             </NavLink>}
+            {["ADMIN","ACCOUNTING"].includes(user.role) && c.active!==0 && <button type="button" className="mini-btn" onClick={openLegacy}>Eski dönem bakiyesi / evrakı</button>}
             {c.active!==0 && canCreateOrder(user) && <NavLink className="primary-btn" to={`/satislar/yeni?customerId=${c.id}`}>
               <Plus />
               Yeni sipariş
@@ -1163,6 +1176,7 @@ function CustomerDetail({user}:{user:User}) {
           ["sales", "Siparişler"],
           ["payments", "Vadeler ve tahsilatlar"],
           ["shipments", "Sevkiyatlar"],
+          ...(canSeeLegacy ? [["legacy", "Eski dönem"]] : []),
         ].map(([value, label]) => (
           <button
             className={tab === value ? "active" : ""}
@@ -1209,6 +1223,9 @@ function CustomerDetail({user}:{user:User}) {
             </div>
           </section>
         </div>
+      )}
+      {tab === "legacy" && canSeeLegacy && (
+        <LegacyPeriod key={`legacy-${c.id}`} customerId={c.id} canEdit={["ADMIN","ACCOUNTING"].includes(user.role)} onChanged={()=>setDetailReload(x=>x+1)} renderStatus={(status)=><Status value={status}/>} />
       )}
       {tab === "sales" && (
         <section className="panel">
@@ -3491,10 +3508,25 @@ function Instruments({ user }: { user: User }) {
   const endorse = async (item:Instrument) => runInstrumentMutation(async()=>{
     const value=endorsements[item.id];
     if(!value?.counterpartyCustomerId) return setMessage("Çekin verileceği tedarikçi carisini seçin.");
-    if(!value.reference.trim()) return setMessage("Kapatılacak alış faturası veya borç referansını yazın.");
+    if(!(value.settlementAmount>0)) return setMessage("Tedarikçiye işlenecek tutarı yazın.");
     try {
-      const result=await api<{message:string}>(`/instruments/${item.id}/endorse`,{method:"POST",body:JSON.stringify({counterpartyCustomerId:value.counterpartyCustomerId,settlementAmount:value.settlementAmount,transactionDate:value.date,documentReference:value.reference,note:value.note||undefined})});
-      setMessage(result.message); await load();
+      // Onaydan hemen önce tedarikçinin güncel bakiyesi okunur; borç yetmiyorsa kullanıcıya açıkça sorulur.
+      const fresh=await api<{customer:{name:string;balance:number}}>(`/customers/${value.counterpartyCustomerId}/ledger`);
+      const impact=endorsementImpact(fresh.customer.balance,value.settlementAmount*item.exchangeRate);
+      if(impact.excess>0&&!window.confirm(`${fresh.customer.name} carisinde ${impact.openDebt>0?`yalnızca ${money(impact.openDebt)} borcumuz var`:"borcumuz görünmüyor"}.\n\n${impact.closes>0?`${money(impact.closes)} borç kapanacak, `:""}${money(impact.excess)} tedarikçide AVANSIMIZ olarak kalacak.\n\nMüşteri carisi değişmez. Yanlış olursa ciroyu daha sonra "Ciroyu geri al" ile düzeltebilirsiniz.\n\nCiroyu kaydetmek istiyor musunuz?`))return;
+      const result=await api<{message:string}>(`/instruments/${item.id}/endorse`,{method:"POST",body:JSON.stringify({counterpartyCustomerId:value.counterpartyCustomerId,settlementAmount:value.settlementAmount,transactionDate:value.date,documentReference:value.reference.trim()||undefined,note:value.note||undefined,allowSupplierAdvance:impact.excess>0||undefined})});
+      setMessage(result.message); resetEndorsement(item.id); await load();
+    } catch(e){setMessage((e as Error).message)}
+  });
+  // Ciro kaydı ya da geri alma sonrası form kapanır; çek yeniden ciro edilecekse değerler baştan girilir.
+  const resetEndorsement=(id:number)=>{setActiveAction(current=>({...current,[id]:null}));setEndorsements(current=>{const next={...current};delete next[id];return next;});};
+  const reverseEndorsement = async (item:Instrument) => runInstrumentMutation(async()=>{
+    const reason=window.prompt(`${item.number} cirosu geri alınsın mı?\n\nÇek ${item.endorsementCompany||"tedarikçi"} carisinden geri alınır ve ciro öncesi durumuna (portföy / banka) döner. Tedarikçiye işlenen tutar ters kayıtla kapanır; eski kayıtlar silinmez. Müşteri carisi değişmez.\n\nGeri alma nedenini yazın:`);
+    if(reason===null)return;
+    if(reason.trim().length<3)return setMessage("Geri alma nedeni en az 3 karakter olmalıdır.");
+    try {
+      const result=await api<{message:string}>(`/instruments/${item.id}/endorsement/reverse`,{method:"POST",body:JSON.stringify({reason:reason.trim(),date:istanbulToday()})});
+      setMessage(result.message); resetEndorsement(item.id); await load();
     } catch(e){setMessage((e as Error).message)}
   });
   const closedInstrument = (x: Instrument) => ["COLLECTED", "CANCELLED", "ENDORSED", "ASSIGNED"].includes(x.status);
@@ -3550,7 +3582,7 @@ function Instruments({ user }: { user: User }) {
     return (
       <tr key={x.id} className={x.daysToDue < 0 && !closedInstrument(x) ? "overdue-row" : ""} onClick={() => openFocused(x.id)}>
         <td><b>{dateOnly(x.dueDate)}</b><small className={x.daysToDue < 0 && !closedInstrument(x) ? "danger-text" : ""}>{closedInstrument(x) ? "Kapandı" : x.daysToDue < 0 ? `${Math.abs(x.daysToDue)} gün gecikti` : x.daysToDue === 0 ? "Bugün" : `${x.daysToDue} gün kaldı`}</small></td>
-        <td><b><RecordLink kind="customer" id={x.customerId}>{x.customerName}</RecordLink></b><small>{x.saleNumber ? <RecordLink kind="sale" id={x.saleId}>{x.saleNumber}</RecordLink> : "Bağlantı çeki"}</small></td>
+        <td><b><RecordLink kind="customer" id={x.customerId}>{x.customerName}</RecordLink></b><small>{x.saleNumber ? <RecordLink kind="sale" id={x.saleId}>{x.saleNumber}</RecordLink> : x.legacy ? "Eski dönem evrakı" : "Bağlantı çeki"}</small></td>
         <td><b>{x.instrumentType === "CHECK" ? "Çek" : "Senet"}</b><small>{x.number}</small></td>
         <td>{incompleteRow ? <span className="import-chip warn">Bilgi eksik</span> : <><b>{x.serialNumber}</b><small>{[x.bankName, x.issuer].filter(Boolean).join(" · ")}</small></>}</td>
         <td className="num"><b>{money(x.amount, x.currency)}</b>{x.currency !== "TRY" && <small>{money(x.tryAmount)}</small>}</td>
@@ -3572,6 +3604,7 @@ function Instruments({ user }: { user: User }) {
     return {
       key,
       saleNumber: groupItems[0].saleNumber,
+      legacy: !groupItems[0].saleNumber && Boolean(groupItems[0].legacy),
       saleId: groupItems[0].saleId,
       customerName: groupItems[0].customerName,
       customerCode: groupItems[0].customerCode,
@@ -3686,7 +3719,7 @@ function Instruments({ user }: { user: User }) {
         />
       </div>
       <section className="instrument-money-separation panel">
-        <NavLink className="drill-card" to="/kiymetli-evrak?filtre=ENDORSED"><small>Ciro ile kapatılan tedarikçi borcu</small><b>{money(items.reduce((sum,x)=>sum+(x.status==="ENDORSED"?(x.endorsementAmount||0):0)*x.exchangeRate,0))}</b><span>Nakit hareketi değildir</span></NavLink>
+        <NavLink className="drill-card" to="/kiymetli-evrak?filtre=ENDORSED"><small>Tedarikçilere ciro edilen çekler</small><b>{money(items.reduce((sum,x)=>sum+(x.status==="ENDORSED"?(x.endorsementAmount||0):0)*x.exchangeRate,0))}</b><span>Nakit hareketi değildir</span></NavLink>
         <NavLink className="drill-card" to="/kiymetli-evrak?filtre=DISCOUNTED"><small>Kırdırmadan bankaya geçen net nakit</small><b>{money(items.reduce((sum,x)=>sum+(x.discountCashAmount||0)*x.exchangeRate,0))}</b><span>Gerçek para girişi</span></NavLink>
         <NavLink className="drill-card" to="/kiymetli-evrak?filtre=DISCOUNTED"><small>Toplam çek finansman maliyeti</small><b>{money(items.reduce((sum,x)=>sum+(x.discountFinanceCost||0)*x.exchangeRate,0))}</b><span>İskonto + komisyon + vergi + masraf</span></NavLink>
       </section>
@@ -3720,7 +3753,7 @@ function Instruments({ user }: { user: User }) {
               <div className={`instrument-group ${expanded ? "open" : ""}`} key={g.key}>
                 <button type="button" className="instrument-group-head" aria-expanded={expanded} onClick={() => setOpenGroups((cur) => ({ ...cur, [g.key]: !expanded }))}>
                   <ChevronRight className="group-chevron" />
-                  <span className="group-title"><b>{g.saleNumber || "Bağlantı / avans çekleri"}</b><small>{g.customerName}{g.customerCode?` · ${g.customerCode}`:""}</small></span>
+                  <span className="group-title"><b>{g.saleNumber || (g.legacy ? "Eski dönem çek ve senetleri" : "Bağlantı / avans çekleri")}</b><small>{g.customerName}{g.customerCode?` · ${g.customerCode}`:""}</small></span>
                   <span className="group-meta">
                     <em>{g.items.length} evrak</em>
                     {g.overdue > 0 && <em className="danger">{g.overdue} vadesi geçti</em>}
@@ -3774,7 +3807,7 @@ function Instruments({ user }: { user: User }) {
           const discountDays=discountValue?Math.max(0,Math.ceil((new Date(`${item.dueDate}T12:00:00`).getTime()-new Date(`${discountValue.date}T12:00:00`).getTime())/86400000)):0;
           const discountCut=discountValue?item.amount*discountValue.rate/100*(discountValue.pricingMethod==="ANNUAL"?discountDays/360:1):0;
           const discountNet=Math.max(0,item.amount-discountCut-(discountValue?.commission||0)-(discountValue?.tax||0)-(discountValue?.fee||0));
-          const nextStep=incomplete?"Önce çek bilgilerini tamamlayın":item.status==="PLANNED"?"Fiziksel çek elinize geçtiyse teslim alındı olarak işaretleyin":item.status==="IN_PORTFOLIO"?"Çek elinizde: tahsilat, bankaya verme, ciro veya kırdırma işlemini seçin":item.status==="GIVEN_TO_BANK"?"Çek bankada: tahsil edildi veya karşılıksız sonucunu kaydedin":item.status==="ENDORSED"?"Ciro tamamlandı; tedarikçi borcu kapatıldı, nakit ve maliyet değişmedi":item.discountCompany?"Kırdırma tamamlandı; net nakit ve finansman maliyeti kaydedildi":["COLLECTED","ASSIGNED","CANCELLED"].includes(item.status)?"Bu evrak için işlem tamamlandı":"Evrakın güncel sonucunu kaydedin";
+          const nextStep=incomplete?"Önce çek bilgilerini tamamlayın":item.status==="PLANNED"?"Fiziksel çek elinize geçtiyse teslim alındı olarak işaretleyin":item.status==="IN_PORTFOLIO"?"Çek elinizde: tahsilat, bankaya verme, ciro veya kırdırma işlemini seçin":item.status==="GIVEN_TO_BANK"?"Çek bankada: tahsil edildi veya karşılıksız sonucunu kaydedin":item.status==="ENDORSED"?"Ciro tamamlandı; tutar tedarikçi carisine işlendi, nakit ve maliyet değişmedi":item.discountCompany?"Kırdırma tamamlandı; net nakit ve finansman maliyeti kaydedildi":["COLLECTED","ASSIGNED","CANCELLED"].includes(item.status)?"Bu evrak için işlem tamamlandı":"Evrakın güncel sonucunu kaydedin";
           return (
             <article
               className={`instrument-card ${item.daysToDue < 0 ? "overdue" : ""}`}
@@ -3786,7 +3819,7 @@ function Instruments({ user }: { user: User }) {
                 </span>
                 <div>
                   <small>
-                    <RecordLink kind="instrument" id={item.id}>{item.number}</RecordLink> · <RecordLink kind="sale" id={item.saleId}>{item.saleNumber}</RecordLink>
+                    <RecordLink kind="instrument" id={item.id}>{item.number}</RecordLink> · {item.saleNumber ? <RecordLink kind="sale" id={item.saleId}>{item.saleNumber}</RecordLink> : item.legacy ? "Eski dönem evrakı" : "Bağlantı çeki"}
                   </small>
                   <h3><RecordLink kind="customer" id={item.customerId}>{item.customerName}</RecordLink></h3>
                   <p>
@@ -3929,10 +3962,11 @@ function Instruments({ user }: { user: User }) {
                 <div className="collection-summary endorsement-summary">
                   <span><small>Ciro edilen cari</small><b>{item.endorsementCompany}</b></span>
                   <span><small>Ciro tarihi</small><b>{dateOnly(item.endorsementDate!)}</b></span>
-                  <span><small>Kapatılan borç</small><b>{money(item.endorsementAmount||0,item.currency)}</b></span>
-                  <span><small>Belge / borç referansı</small><b>{item.endorsementReference}</b></span>
+                  <span><small>Tedarikçiye işlenen tutar</small><b>{money(item.endorsementAmount||0,item.currency)}</b></span>
+                  <span><small>Belge / borç referansı</small><b>{item.endorsementReference||"—"}</b></span>
                   <span><small>Nakit etkisi</small><b>{money(0)}</b></span>
                   <span><small>Finansman maliyeti</small><b>{money(0)}</b></span>
+                  {item.status==="ENDORSED"&&user.role!=="AUDITOR"&&<button className="mini-btn" onClick={()=>reverseEndorsement(item)}><Undo2/> Ciroyu geri al</button>}
                   {item.status==="ENDORSED"&&user.role!=="AUDITOR"&&<button className="reject-btn" onClick={()=>move(item,"BOUNCED")}>Ciro edilen çek karşılıksız çıktı</button>}
                 </div>
               )}
@@ -3941,7 +3975,7 @@ function Instruments({ user }: { user: User }) {
                   item.status,
                 ) && (
                   <>
-                  {item.status==="PLANNED"?<div className="receive-check-box"><div><b>Fiziksel çek size teslim edildi mi?</b><span>“Teslim aldım” dediğinizde çek portföye girer ve tutarı müşteri carisinden düşer.</span></div><button className="collect-btn" onClick={()=>move(item,"IN_PORTFOLIO")}><CheckCircle2/>Evet, çeki teslim aldım</button></div>:<div className="instrument-action-choice"><b>Bu çekle şimdi ne yapmak istiyorsunuz?</b><div><button className={activeAction[item.id]==="COLLECT"?"selected":""} onClick={()=>setActiveAction({...activeAction,[item.id]:"COLLECT"})}><CheckCircle2/><span><b>Tahsil edildi</b><small>Para bankaya geçti</small></span></button>{item.instrumentType==="CHECK"&&<button className={activeAction[item.id]==="DISCOUNT"?"selected":""} onClick={()=>setActiveAction({...activeAction,[item.id]:"DISCOUNT"})}><CircleDollarSign/><span><b>Çeki kırdır</b><small>Vadesinden önce nakde çevir</small></span></button>}<button className={activeAction[item.id]==="ENDORSE"?"selected":""} onClick={()=>setActiveAction({...activeAction,[item.id]:"ENDORSE"})}><ShoppingCart/><span><b>Tedarikçiye ciro et</b><small>Nakit çıkmadan borç kapat</small></span></button><button className={activeAction[item.id]==="OTHER"?"selected":""} onClick={()=>setActiveAction({...activeAction,[item.id]:"OTHER"})}><FileClock/><span><b>Başka işlem</b><small>Bankaya ver, temlik et, karşılıksız</small></span></button></div></div>}
+                  {item.status==="PLANNED"?<div className="receive-check-box"><div><b>Fiziksel çek size teslim edildi mi?</b><span>“Teslim aldım” dediğinizde çek portföye girer ve tutarı müşteri carisinden düşer.</span></div><button className="collect-btn" onClick={()=>move(item,"IN_PORTFOLIO")}><CheckCircle2/>Evet, çeki teslim aldım</button></div>:<div className="instrument-action-choice"><b>Bu çekle şimdi ne yapmak istiyorsunuz?</b><div><button className={activeAction[item.id]==="COLLECT"?"selected":""} onClick={()=>setActiveAction({...activeAction,[item.id]:"COLLECT"})}><CheckCircle2/><span><b>Tahsil edildi</b><small>Para bankaya geçti</small></span></button>{item.instrumentType==="CHECK"&&<button className={activeAction[item.id]==="DISCOUNT"?"selected":""} onClick={()=>setActiveAction({...activeAction,[item.id]:"DISCOUNT"})}><CircleDollarSign/><span><b>Çeki kırdır</b><small>Vadesinden önce nakde çevir</small></span></button>}<button className={activeAction[item.id]==="ENDORSE"?"selected":""} onClick={()=>{setActiveAction({...activeAction,[item.id]:"ENDORSE"});if(!endorsements[item.id])setEndorsements({...endorsements,[item.id]:{counterpartyCustomerId:0,settlementAmount:item.amount,date:istanbulToday(),reference:"",note:""}});}}><ShoppingCart/><span><b>Tedarikçiye ciro et</b><small>Nakit çıkmadan borç kapat</small></span></button><button className={activeAction[item.id]==="OTHER"?"selected":""} onClick={()=>setActiveAction({...activeAction,[item.id]:"OTHER"})}><FileClock/><span><b>Başka işlem</b><small>Bankaya ver, temlik et, karşılıksız</small></span></button></div></div>}
                   {item.status!=="PLANNED"&&activeAction[item.id]==="COLLECT"&&<div className="collection-editor">
                     <b>Tahsilat bilgisi</b>
                     <label><small>Gerçekleşen tarih</small><input type="date" value={collections[item.id]?.date || ""} onChange={(e) => setCollections({...collections,[item.id]:{...collections[item.id],date:e.target.value}})} /></label>
@@ -3980,12 +4014,13 @@ function Instruments({ user }: { user: User }) {
                     </button>
                   </div>}
                   {item.status!=="PLANNED"&&activeAction[item.id]==="ENDORSE"&&<div className="endorsement-editor">
-                    <div className="financial-safety-note"><b>Ciro nakit tahsilat değildir</b><small>Seçtiğiniz tedarikçinin açık borcu azalır. Müşteri carisi, banka ve ürün maliyeti ikinci kez değişmez.</small></div>
-                    <label><small>Çekin verileceği tedarikçi carisi</small><select value={endorsements[item.id]?.counterpartyCustomerId||0} onChange={e=>setEndorsements({...endorsements,[item.id]:{...endorsements[item.id],counterpartyCustomerId:Number(e.target.value)}})}><option value={0}>Tedarikçi seçin…</option>{customers.filter(c=>(c.tags||"").split(",").includes("SUPPLIER")).map(c=><option key={c.id} value={c.id}>{c.name} · {c.balance<0?`${money(Math.abs(c.balance))} açık borç`:"Açık borç yok"}</option>)}</select></label>
-                    <label><small>Borçtan düşülecek tutar ({item.currency})</small><input type="number" min="0.01" max={item.amount} step="0.01" value={endorsements[item.id]?.settlementAmount||""} onChange={e=>setEndorsements({...endorsements,[item.id]:{...endorsements[item.id],settlementAmount:Number(e.target.value)}})}/></label>
-                    <label><small>Alış faturası / borç referansı</small><input placeholder="Örn. AF-2026-184" value={endorsements[item.id]?.reference||""} onChange={e=>setEndorsements({...endorsements,[item.id]:{...endorsements[item.id],reference:e.target.value}})}/></label>
+                    <div className="financial-safety-note"><b>Ciro nakit tahsilat değildir</b><small>Tutar seçtiğiniz tedarikçinin carisine işlenir: önce ona olan borcumuz kapanır, borç yoksa veya yetmezse kalan kısım tedarikçide avansımız olur. Müşteri carisi, banka ve ürün maliyeti değişmez.</small></div>
+                    <label><small>Çekin verileceği tedarikçi carisi</small><select value={endorsements[item.id]?.counterpartyCustomerId||0} onChange={e=>setEndorsements({...endorsements,[item.id]:{...endorsements[item.id],counterpartyCustomerId:Number(e.target.value)}})}><option value={0}>Tedarikçi seçin…</option>{customers.filter(c=>(c.tags||"").split(",").includes("SUPPLIER")).map(c=><option key={c.id} value={c.id}>{c.name} · {supplierBalanceText(c.balance,v=>money(v))}</option>)}</select></label>
+                    <label><small>Tedarikçiye işlenecek tutar ({item.currency})</small><input type="number" min="0.01" max={item.amount} step="0.01" value={endorsements[item.id]?.settlementAmount||""} onChange={e=>setEndorsements({...endorsements,[item.id]:{...endorsements[item.id],settlementAmount:Number(e.target.value)}})}/></label>
+                    <label><small>Alış faturası / borç referansı (isteğe bağlı)</small><input placeholder="Örn. AF-2026-184" value={endorsements[item.id]?.reference||""} onChange={e=>setEndorsements({...endorsements,[item.id]:{...endorsements[item.id],reference:e.target.value}})}/></label>
                     <label><small>Ciro tarihi</small><input type="date" value={endorsements[item.id]?.date||""} onChange={e=>setEndorsements({...endorsements,[item.id]:{...endorsements[item.id],date:e.target.value}})}/></label>
                     <label><small>Açıklama (isteğe bağlı)</small><input placeholder="Ciro açıklaması" value={endorsements[item.id]?.note||""} onChange={e=>setEndorsements({...endorsements,[item.id]:{...endorsements[item.id],note:e.target.value}})}/></label>
+                    {(()=>{const v=endorsements[item.id];const supplier=customers.find(c=>c.id===v?.counterpartyCustomerId);if(!supplier||!(v?.settlementAmount>0))return null;const impact=endorsementImpact(supplier.balance,v.settlementAmount*item.exchangeRate);return <div className={impact.excess>0?"error-box endorsement-advance-note":"info-note endorsement-advance-note"}>{impact.excess>0?<><b>Tedarikçiye borcumuz {impact.openDebt>0?`yalnızca ${money(impact.openDebt)}`:"görünmüyor"}.</b> {impact.closes>0?`${money(impact.closes)} borç kapanır, `:""}{money(impact.excess)} tedarikçide avansımız olarak kalır. Kaydederken onayınız sorulacak.</>:<><b>{money(impact.closes)} borç kapanır.</b> Kalan borcumuz: {money(-impact.balanceAfter)}.</>}</div>;})()}
                     <div className="endorsement-impact"><span><small>Çek nominali</small><b>{money(item.amount,item.currency)}</b></span><span><small>Nakit etkisi</small><b>{money(0)}</b></span><span><small>Finansman maliyeti</small><b>{money(0)}</b></span></div>
                     <button className="mini-btn" onClick={()=>endorse(item)}>Ciroyu ve cari mahsubu kaydet</button>
                   </div>}

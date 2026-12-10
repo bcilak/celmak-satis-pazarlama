@@ -478,6 +478,16 @@ export function migrate() {
   ); CREATE INDEX IF NOT EXISTS part_catalog_product_idx ON part_catalog_entries(product_id)`)
   db.exec('CREATE TABLE IF NOT EXISTS customer_catalog_imports (catalog_key TEXT PRIMARY KEY, customer_id INTEGER NOT NULL REFERENCES customers(id), created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)')
   addColumn('part_catalog_entries', 'source_name', 'TEXT')
+  // Satınalma uygulamasındaki tedarikçi ile cari arasındaki kalıcı bağ (bir tedarikçi ↔ bir cari).
+  // Cari kaydı ve bakiyesi burada kalır; satınalma yalnızca kimlik/iletişim bilgisinin kaynağıdır.
+  db.exec(`CREATE TABLE IF NOT EXISTS customer_supplier_links (
+    purchasing_supplier_id INTEGER PRIMARY KEY,
+    customer_id INTEGER NOT NULL UNIQUE REFERENCES customers(id),
+    supplier_code TEXT,
+    linked_by INTEGER REFERENCES users(id),
+    linked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_synced_at TEXT
+  )`)
   // Siparişte tek seferlik yazılan, katalogda görünmeyen ürün (ör. "Römork 5 ton, 5 lastikli").
   addColumn('products', 'is_custom', 'INTEGER NOT NULL DEFAULT 0')
   // Açılış bakiyesi (devir) düzeltmeleri: muhasebe kaydı değiştirilmez, fark ayrı satırla işlenir.

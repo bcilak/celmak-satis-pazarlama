@@ -34,6 +34,7 @@ export function matchesInstrumentCustomer(
 }
 
 export function instrumentGroupKey(item: {
+  legacy?: number;
   saleId?: number | null;
   saleNumber?: string;
   customerId?: number;
@@ -41,7 +42,6 @@ export function instrumentGroupKey(item: {
 }) {
   if (item.saleId) return `sale-${item.saleId}`;
   if (item.saleNumber) return `sale-number-${item.saleNumber}`;
-  return item.customerId
-    ? `customer-${item.customerId}`
-    : `customer-name-${item.customerName}`;
+  const customerKey=item.customerId ? `customer-${item.customerId}` : `customer-name-${item.customerName}`;
+  return item.legacy ? `legacy-${customerKey}` : customerKey;
 }
