@@ -1,7 +1,9 @@
+import { RecordLink } from "./RecordLink";
+import { reportOrdersLink } from "./recordLinks";
 import { returnTotal } from "./returnMath";
 import { useRemoteResource } from "./useRemoteResource";
 import { ListLoadStatus } from "./ListLoadStatus";
-import { businessToday as todayIso } from "./businessDate";
+import { addBusinessDays, businessToday as todayIso } from "./businessDate";
 import { ShipmentForm, type ShipmentDoc } from "./ShipmentForm";
 import { PaymentMethods } from "./PaymentMethods";
 import { addPaymentMethod, removePaymentMethod, distributedPaymentTypes } from "./paymentSelection";
@@ -9,7 +11,7 @@ import { useUnsavedChanges } from "./useUnsavedChanges";
 import { UnsavedChangesDialog } from "./UnsavedChangesDialog";
 import { RevisionRequests, type RevisionRequest } from "./RevisionReview";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { NavLink, useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, ChartColumn, PencilLine, Pencil, Plus, Printer, StickyNote, TriangleAlert, Undo2, X } from "lucide-react";
 import { api } from "./api";
 import celmakLogo from "./assets/celmak-logo.jpg";
@@ -417,13 +419,14 @@ export function MachineReport() {
   const dateError=!from||!to?"Başlangıç ve bitiş tarihini seçin.":from>to?"Başlangıç tarihi bitiş tarihinden sonra olamaz.":"";
   const {data,error,loading,reload}=useRemoteResource<Report>(dateError?null:`/reports/machine-orders?from=${from}&to=${to}&includePending=${includePending}`);
   const rows = useMemo(() => data?.rows || [], [data]);
+  const ordersLink=(customerId?:number,productId?:number,productGroup?:string)=>reportOrdersLink({from,to,includePending,customerId,productId,productGroup});
   const net = (row: { quantity: number; returnedQuantity: number }) => row.quantity - row.returnedQuantity;
 
   const modelGroups = useMemo(() => {
-    type ModelTotal = { productName: string; model?: string; group: string; quantity: number; returned: number; shipped: number; customers: Set<number>; tryTotal: number };
+    type ModelTotal = { productId:number; productName: string; model?: string; group: string; quantity: number; returned: number; shipped: number; customers: Set<number>; tryTotal: number };
     const byProduct = new Map<number, ModelTotal>();
     for (const row of rows) {
-      const current = byProduct.get(row.productId) || { productName: row.productName, model: row.model, group: row.productGroup || "Diğer", quantity: 0, returned: 0, shipped: 0, customers: new Set<number>(), tryTotal: 0 };
+      const current = byProduct.get(row.productId) || { productId:row.productId, productName: row.productName, model: row.model, group: row.productGroup || "Diğer", quantity: 0, returned: 0, shipped: 0, customers: new Set<number>(), tryTotal: 0 };
       current.quantity += row.quantity;
       current.returned += row.returnedQuantity;
       current.shipped += row.shippedQuantity;
@@ -499,9 +502,9 @@ export function MachineReport() {
               <thead><tr><th>Model</th><th className="num">Sipariş</th><th className="num">İade</th><th className="num">Net adet</th><th className="num">Teslim edilen (brüt)</th><th className="num">Teslim bekleyen</th><th className="num">Cari sayısı</th></tr></thead>
               <tbody>
                 {modelGroups.map(({ group, products }) => (
-                  <ReportGroup key={group} group={group} products={products} />
+                  <ReportGroup key={group} group={group} products={products} ordersLink={ordersLink}/>
                 ))}
-                <tr className="report-grand"><td>Genel toplam</td><td className="num">{qty(rows.reduce((s, r) => s + r.quantity, 0))}</td><td className="num">{qty(rows.reduce((s, r) => s + r.returnedQuantity, 0))}</td><td className="num">{qty(totalMachines)}</td><td className="num">{qty(totalShipped)}</td><td className="num">{qty(Math.max(0, rows.reduce((s, r) => s + r.quantity, 0) - totalShipped))}</td><td /></tr>
+                <tr className="report-grand"><td>Genel toplam</td><td className="num"><NavLink to={ordersLink()}>{qty(rows.reduce((s, r) => s + r.quantity, 0))}</NavLink></td><td className="num"><NavLink to={ordersLink()}>{qty(rows.reduce((s, r) => s + r.returnedQuantity, 0))}</NavLink></td><td className="num"><NavLink to={ordersLink()}>{qty(totalMachines)}</NavLink></td><td className="num"><NavLink to={ordersLink()}>{qty(totalShipped)}</NavLink></td><td className="num"><NavLink to={ordersLink()}>{qty(Math.max(0, rows.reduce((s, r) => s + r.quantity, 0) - totalShipped))}</NavLink></td><td /></tr>
               </tbody>
             </table>
           </div>
@@ -518,7 +521,7 @@ export function MachineReport() {
                 <thead><tr><th>{dealersOnly ? "Bayi" : "Cari"} / model</th><th className="num">Sipariş</th><th className="num">İade</th><th className="num">Net adet</th><th className="num">Teslim edilen (brüt)</th><th className="num">Net tutar (TL)</th></tr></thead>
                 <tbody>
                   {dealerBlocks.map((block) => (
-                    <DealerBlock key={block.code} block={block} />
+                    <DealerBlock key={block.code} block={block} ordersLink={ordersLink}/>
                   ))}
                 </tbody>
               </table>
@@ -532,45 +535,45 @@ export function MachineReport() {
   );
 }
 
-function ReportGroup({ group, products }: { group: string; products: { productName: string; model?: string; quantity: number; returned: number; shipped: number; customers: Set<number> }[] }) {
+function ReportGroup({ group, products, ordersLink }: { ordersLink:(customerId?:number,productId?:number,productGroup?:string)=>string; group: string; products: { productId:number; productName: string; model?: string; quantity: number; returned: number; shipped: number; customers: Set<number> }[] }) {
   const sum = (pick: (p: (typeof products)[number]) => number) => products.reduce((total, p) => total + pick(p), 0);
   return (
     <>
-      <tr className="report-group"><td>{group}</td><td className="num">{qty(sum((p) => p.quantity))}</td><td className="num">{qty(sum((p) => p.returned))}</td><td className="num">{qty(sum((p) => p.quantity - p.returned))}</td><td className="num">{qty(sum((p) => p.shipped))}</td><td className="num">{qty(Math.max(0, sum((p) => p.quantity - p.shipped)))}</td><td /></tr>
+      <tr className="report-group"><td>{group}</td><td className="num"><NavLink to={ordersLink(undefined,undefined,group)}>{qty(sum((p) => p.quantity))}</NavLink></td><td className="num"><NavLink to={ordersLink(undefined,undefined,group)}>{qty(sum((p) => p.returned))}</NavLink></td><td className="num"><NavLink to={ordersLink(undefined,undefined,group)}>{qty(sum((p) => p.quantity - p.returned))}</NavLink></td><td className="num"><NavLink to={ordersLink(undefined,undefined,group)}>{qty(sum((p) => p.shipped))}</NavLink></td><td className="num"><NavLink to={ordersLink(undefined,undefined,group)}>{qty(Math.max(0, sum((p) => p.quantity - p.shipped)))}</NavLink></td><td /></tr>
       {products.map((p) => (
-        <tr key={p.productName}>
-          <td className="indent"><b>{p.productName}</b>{p.model && <small>{p.model}</small>}</td>
-          <td className="num">{qty(p.quantity)}</td>
-          <td className="num">{p.returned ? qty(p.returned) : "—"}</td>
-          <td className="num strong">{qty(p.quantity - p.returned)}</td>
-          <td className="num">{qty(p.shipped)}</td>
-          <td className="num">{qty(Math.max(0, p.quantity - p.shipped))}</td>
-          <td className="num">{p.customers.size}</td>
+        <tr key={p.productId}>
+          <td className="indent"><b><RecordLink kind="product" id={p.productId}>{p.productName}</RecordLink></b>{p.model && <small>{p.model}</small>}</td>
+          <td className="num"><NavLink to={ordersLink(undefined,p.productId)}>{qty(p.quantity)}</NavLink></td>
+          <td className="num">{p.returned ? <NavLink to={ordersLink(undefined,p.productId)}>{qty(p.returned)}</NavLink> : "—"}</td>
+          <td className="num strong"><NavLink to={ordersLink(undefined,p.productId)}>{qty(p.quantity - p.returned)}</NavLink></td>
+          <td className="num"><NavLink to={ordersLink(undefined,p.productId)}>{qty(p.shipped)}</NavLink></td>
+          <td className="num"><NavLink to={ordersLink(undefined,p.productId)}>{qty(Math.max(0, p.quantity - p.shipped))}</NavLink></td>
+          <td className="num"><NavLink to={ordersLink(undefined,p.productId)}>{p.customers.size}</NavLink></td>
         </tr>
       ))}
     </>
   );
 }
 
-function DealerBlock({ block }: { block: { name: string; code: string; city?: string; isDealer: boolean; total: number; lines: ReportRow[] } }) {
+function DealerBlock({ block,ordersLink }: { ordersLink:(customerId?:number,productId?:number,productGroup?:string)=>string; block: { name: string; code: string; city?: string; isDealer: boolean; total: number; lines: ReportRow[] } }) {
   return (
     <>
       <tr className="report-group">
-        <td>{block.name}<small>{[block.code, block.city, block.isDealer ? "Bayi" : null].filter(Boolean).join(" · ")}</small></td>
-        <td className="num">{qty(block.lines.reduce((s, l) => s + l.quantity, 0))}</td>
-        <td className="num">{qty(block.lines.reduce((s, l) => s + l.returnedQuantity, 0))}</td>
-        <td className="num">{qty(block.total)}</td>
-        <td className="num">{qty(block.lines.reduce((s, l) => s + l.shippedQuantity, 0))}</td>
-        <td className="num">{money(block.lines.reduce((s, l) => s + l.tryTotal, 0))}</td>
+        <td><RecordLink kind="customer" id={block.lines[0]?.customerId}>{block.name}</RecordLink><small>{[block.code, block.city, block.isDealer ? "Bayi" : null].filter(Boolean).join(" · ")}</small></td>
+        <td className="num"><NavLink to={ordersLink(block.lines[0]?.customerId)}>{qty(block.lines.reduce((s, l) => s + l.quantity, 0))}</NavLink></td>
+        <td className="num"><NavLink to={ordersLink(block.lines[0]?.customerId)}>{qty(block.lines.reduce((s, l) => s + l.returnedQuantity, 0))}</NavLink></td>
+        <td className="num"><NavLink to={ordersLink(block.lines[0]?.customerId)}>{qty(block.total)}</NavLink></td>
+        <td className="num"><NavLink to={ordersLink(block.lines[0]?.customerId)}>{qty(block.lines.reduce((s, l) => s + l.shippedQuantity, 0))}</NavLink></td>
+        <td className="num"><NavLink to={ordersLink(block.lines[0]?.customerId)}>{money(block.lines.reduce((s, l) => s + l.tryTotal, 0))}</NavLink></td>
       </tr>
       {block.lines.map((line) => (
         <tr key={line.productId}>
-          <td className="indent"><b>{line.productName}</b><small>{[line.productGroup, line.model].filter(Boolean).join(" · ")}</small></td>
-          <td className="num">{qty(line.quantity)}</td>
-          <td className="num">{line.returnedQuantity ? qty(line.returnedQuantity) : "—"}</td>
-          <td className="num strong">{qty(line.quantity - line.returnedQuantity)}</td>
-          <td className="num">{qty(line.shippedQuantity)}</td>
-          <td className="num">{money(line.tryTotal)}</td>
+          <td className="indent"><b><RecordLink kind="product" id={line.productId}>{line.productName}</RecordLink></b><small>{[line.productGroup, line.model].filter(Boolean).join(" · ")}</small></td>
+          <td className="num"><NavLink to={ordersLink(line.customerId,line.productId)}>{qty(line.quantity)}</NavLink></td>
+          <td className="num">{line.returnedQuantity ? <NavLink to={ordersLink(line.customerId,line.productId)}>{qty(line.returnedQuantity)}</NavLink> : "—"}</td>
+          <td className="num strong"><NavLink to={ordersLink(line.customerId,line.productId)}>{qty(line.quantity - line.returnedQuantity)}</NavLink></td>
+          <td className="num"><NavLink to={ordersLink(line.customerId,line.productId)}>{qty(line.shippedQuantity)}</NavLink></td>
+          <td className="num"><NavLink to={ordersLink(line.customerId,line.productId)}>{money(line.tryTotal)}</NavLink></td>
         </tr>
       ))}
     </>
@@ -695,11 +698,7 @@ const settlementLabels: Record<string, string> = {
   PROMISSORY_NOTE: "Senet",
   NONE: "—",
 };
-const addDays = (iso: string, days: number) => {
-  const d = new Date(`${iso}T12:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
-};
+const addDays = (iso:string,days:number) => addBusinessDays(iso,days);
 
 type AmendLine = { key: string; saleItemId?: number; productId: number; name: string; detail: string; quantity: number; unitPrice: number; vatRate: number; shipped: number; returned: number; original?: { quantity: number; lineTotal: number } };
 

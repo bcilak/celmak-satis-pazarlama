@@ -55,6 +55,7 @@ export type Product = {
   isCustom?: number;
 };
 export type Sale = {
+  customerId?: number;
   orderKind: string;
   id: number;
   number: string;
@@ -109,6 +110,8 @@ export type Instrument = {
   tryAmount: number;
   status: string;
   currentHolder?: string;
+  customerId?: number;
+  customerCode?: string;
   customerName: string;
   saleId?: number | null;
   saleNumber: string;

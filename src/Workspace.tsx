@@ -319,7 +319,7 @@ export function WorkCenter({ user }: { user: User }) {
     };
   }, [reload]);
   const links: Record<string, string> = {
-    drafts: "/satislar",
+    drafts: "/satislar?durum=DRAFT",
     approvals: "/onaylar",
     payments: can(user, "RECEIPTS") ? "/tahsilatlar" : "/satislar",
     planning: "/sevkiyatlar/yeni",

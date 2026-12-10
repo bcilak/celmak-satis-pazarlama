@@ -403,6 +403,8 @@ export function migrate() {
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   )`)
   // Snapshot identity for new audit events without rewriting immutable historical rows.
+  addColumn('notifications', 'approval_id', 'INTEGER REFERENCES approvals(id)')
+  addColumn('approvals', 'decided_by_name', 'TEXT')
   addColumn('audit_logs', 'actor_name', 'TEXT')
   addColumn('audit_logs', 'actor_email', 'TEXT')
   db.exec('CREATE INDEX IF NOT EXISTS account_transactions_reversal_idx ON account_transactions(reversal_of_id)')

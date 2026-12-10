@@ -297,7 +297,7 @@ try {
  // ---- Katalog dışı ürün, e-posta bildirimleri, ödeme planı revizyonu, avans düzeltme, evraksız rapor ----
  // Uygulama içi bildirimler: onaya gönderilen sipariş yöneticiye, sonuç siparişi girene düşer.
  let adminBell=await request(admin,'/notifications');
- assert.ok(adminBell.items.some(n=>/onayınızı bekliyor/.test(n.title)&&n.link==='/onaylar'),'Onaya gönderilen sipariş yöneticiye bildirilmeli');
+ assert.ok(adminBell.items.some(n=>n.approval_id&&/^\/satislar\/\d+$/.test(n.link)),'Onaya gönderilen sipariş yöneticiye bildirilmeli');
  let salesBell=await request(sales,'/notifications');
  assert.ok(salesBell.items.some(n=>n.title==='Sipariş onaylandı'&&/^\/satislar\/\d+$/.test(n.link)),'Onay sonucu siparişi girene bildirilmeli');
  assert.ok(salesBell.unread>0);

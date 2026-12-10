@@ -1,3 +1,7 @@
+import { canOpenModule, canCreateOrder, canCreateShipment } from "./userAccess";
+import { ProductDetail } from "./ProductDetail";
+import { RecordLink, RecordNavigationProvider } from "./RecordLink";
+import { recordLink } from "./recordLinks";
 import { OrderSortSelect } from "./OrderSortSelect";
 import { defaultOrderSort, readOrderSort, sortOrders, orderDateRange, orderSortHints } from "./orderSorting";
 import { scopeNavigationHref } from "./scopeNavigation";
@@ -10,8 +14,8 @@ import { canReadCustomerHistory, isOpenCustomerSchedule, remainingScheduleAmount
 import { Info as StatusInfo } from "lucide-react";
 import { transactionTypeLabel } from "./transactionLabels";
 import { shipmentEditValues, type ShipmentEditValues } from "./shipmentFormState";
-import { instrumentScope, updateInstrumentFinder } from "./instrumentFinder";
-import { businessToday as istanbulToday } from "./businessDate";
+import { instrumentGroupKey, matchesInstrumentCustomer, instrumentScope, updateInstrumentFinder } from "./instrumentFinder";
+import { addBusinessDays, businessToday as istanbulToday } from "./businessDate";
 import { useRemoteResource } from "./useRemoteResource";
 import { shipmentQuantityTotals } from "./shipmentQuantities";
 import { AccountActivity } from "./AccountActivity";
@@ -287,7 +291,7 @@ function App() {
   ] as const;
   const guard=(permission:string,element:ReactNode)=>can(permission)?element:<Empty title="Erişim yok" text="Bu ekran yöneticiniz tarafından hesabınıza açılmamış."/>;
   return (
-    <div className="app-shell">
+    <RecordNavigationProvider user={session.currentUser}><div className="app-shell">
       <aside className={mobileOpen ? "sidebar open" : "sidebar"}>
         <NavLink className="brand" to="/" aria-label="Çelmak ana sayfa" onClick={()=>setMobileOpen(false)}>
           <img className="corporate-logo" src={celmakLogo} alt="ÇELMAK Tarım Makinaları" />
@@ -365,13 +369,14 @@ function App() {
             />
             <Route path="/satislar/yeni" element={guard("SALES",<NewSale key="new" user={session.currentUser} />)} />
             <Route path="/satislar/:id/duzenle" element={guard("SALES",<NewSale key="edit" user={session.currentUser} />)} />
+            <Route path="/urunler/:id" element={guard("SALES",<ProductDetail/>)}/>
             <Route path="/yedek-parcalar" element={guard("SALES",<SpareParts user={session.currentUser} />)} />
             <Route path="/yedek-parcalar/yeni" element={guard("SALES",<NewSale key="spare" spare user={session.currentUser} />)} />
             <Route path="/onaylar/siparis/:id" element={guard("APPROVALS",<SaleDetail user={session.currentUser} />)} />
             <Route path="/satislar/:id" element={guard("SALES",<SaleDetail user={session.currentUser} />)} />
             <Route path="/satislar/:id/yazdir" element={guard("SALES",<SalePrint />)} />
             <Route path="/raporlar" element={guard("SALES",<MachineReport />)} />
-            <Route path="/raporlar/evraksiz" element={guard("SALES",<UnbackedReport />)} />
+            <Route path="/raporlar/evraksiz" element={guard("SALES",<UnbackedReport user={session.currentUser}/>)} />
             <Route path="/raporlar/supheli" element={guard("SALES",<DoubtfulReceivables user={session.currentUser}/>)} />
             <Route
               path="/onaylar"
@@ -406,7 +411,7 @@ function App() {
           </Routes>
         </div>
       </main>
-    </div>
+    </div></RecordNavigationProvider>
   );
 }
 
@@ -439,7 +444,7 @@ function PageHead({
   action,
 }: {
   eyebrow?: string;
-  title: string;
+  title: ReactNode;
   description: string;
   action?: ReactNode;
 }) {
@@ -473,11 +478,14 @@ function Dashboard({ user }: { user: User }) {
       title: string;
       message: string;
       created_at: string;
+      link: string | null;
+      decisionBy?: string | null;
+      decidedAt?: string | null;
     }[];
   };
   const [dashboardParams,setDashboardParams]=useSearchParams();
   const dashboardSort=readOrderSort(dashboardParams.get("siparisSirala"));
-  const {data,error:dashboardError,reload:reloadDashboard}=useRemoteResource<DashboardData>("/dashboard?sort="+dashboardSort);
+  const {data,error:dashboardError,reload:reloadDashboard}=useRemoteResource<DashboardData>("/dashboard?sort="+dashboardSort,{refreshIntervalMs:30000});
   if(dashboardError)return <ListLoadStatus loading={false} error={dashboardError} onRetry={reloadDashboard}/>;
   if (!data)
     return (
@@ -540,23 +548,25 @@ function Dashboard({ user }: { user: User }) {
         <section className="panel">
           <PanelTitle title={dashboardSort==="DATE_ASC"?"En eski siparişler":dashboardSort==="CREATED_ASC"?"İlk eklenen siparişler":dashboardSort==="AMOUNT_DESC"?"Tutarı en yüksek siparişler":dashboardSort==="AMOUNT_ASC"?"Tutarı en düşük siparişler":"Son siparişler"} link={`/satislar?sirala=${dashboardSort}`} />
           <div className="toolbar"><OrderSortSelect value={dashboardSort} onChange={value=>{const next=new URLSearchParams(dashboardParams);if(value===defaultOrderSort)next.delete("siparisSirala");else next.set("siparisSirala",value);setDashboardParams(next);}}/><small>{orderSortHints[dashboardSort]} İlk 6 sipariş gösterilir.</small></div>
-          <SaleTable sales={data.recent} />
+          <SaleTable user={user} sales={data.recent} />
         </section>
         <section className="panel">
           <PanelTitle title="Bildirimler" />
           <div className="notifications">
             {data.notifications.length ? (
               data.notifications.map((n) => (
-                <div className="notification" key={n.id}>
+                <NotificationEntry key={n.id} link={n.link}>
                   <span>
                     <Bell />
                   </span>
                   <div>
                     <b>{n.title}</b>
                     <p>{n.message}</p>
-                    <small>{formatDate(n.created_at)}</small>
+                    {n.decidedAt && <p>Karar veren: {n.decisionBy || "Kayıtlı değil"} · {formatDate(n.decidedAt)}</p>}
+                    <small>Bildirim: {formatDate(n.created_at)}</small>
+                    {!n.link && <small>İlgili kayıt bulunamadı veya erişim yetkiniz yok.</small>}
                   </div>
-                </div>
+                </NotificationEntry>
               ))
             ) : (
               <EmptyInline text="Yeni bildiriminiz bulunmuyor." />
@@ -566,6 +576,10 @@ function Dashboard({ user }: { user: User }) {
       </div>
     </>
   );
+}
+
+function NotificationEntry({link,children}:{link:string|null;children:ReactNode}) {
+  return link ? <NavLink className="notification notification-link" to={link}>{children}</NavLink> : <div className="notification">{children}</div>;
 }
 
 function Metric({
@@ -699,7 +713,7 @@ function Customers({ user }: { user: User }) {
                   {isBuyer(c.tags)?(c.riskLimit > 0 && c.balance > c.riskLimit ? "Limit aşıldı" : "Risk normal"):"Tedarikçi hesabı"}
                 </span>
               </div>
-              <h3>{c.name}{c.isTest ? " · Test carisi" : ""}{c.active===0 ? " · Pasif" : ""}{isBuyer(c.tags) && <UnbackedReceivableBadge balance={c.balance} />}</h3>
+              <h3><RecordLink kind="customer" id={c.id}>{c.name}</RecordLink>{c.isTest ? " · Test carisi" : ""}{c.active===0 ? " · Pasif" : ""}{isBuyer(c.tags) && <UnbackedReceivableBadge balance={c.balance} />}</h3>
               <div className="account-tags">{(c.tags||"CUSTOMER").split(",").map(tag=><span key={tag}>{customerTagLabels[tag]||tag}</span>)}</div>
               <p>
                 {c.code}{c.city ? ` · ${[c.city, c.district].filter(Boolean).join(" / ")}` : ""}
@@ -708,7 +722,7 @@ function Customers({ user }: { user: User }) {
               <div className="customer-finance">
                 <div>
                   <small>{c.balance>0?"Bizim alacağımız":c.balance<0?"Bizim borcumuz":"Bakiye kapalı"}</small>
-                  <strong>{money(Math.abs(c.balance))}</strong>
+                  <strong><RecordLink kind="customer" id={c.id}>{money(Math.abs(c.balance))}</RecordLink></strong>
                 </div>
                 <div>
                   <small>{isBuyer(c.tags)?"Risk limiti":"Hesap türü"}</small>
@@ -945,6 +959,7 @@ function CustomerDetail({user}:{user:User}) {
     sales: Sale[];
     schedules: {
       id: number;
+      saleId: number;
       saleNumber: string;
       sequenceNo: number;
       paymentType: string;
@@ -973,6 +988,7 @@ function CustomerDetail({user}:{user:User}) {
       status: string;
       plannedDate: string;
       actualDate?: string;
+      saleId: number;
       saleNumber: string;
       totalQuantity: number;
       quantities?: {unit:string;quantity:number}[];
@@ -980,7 +996,7 @@ function CustomerDetail({user}:{user:User}) {
   };
   type Ledger = {
     transactions: {
-      id:number;transactionType:string;transactionDate:string;description:string;debit:number;credit:number;currency:string;foreignAmount:number;exchangeRate:number;runningBalance:number;isReversed?:number;createdBy?:string;createdByEmail?:string
+      id:number;transactionType:string;transactionDate:string;description:string;debit:number;credit:number;currency:string;foreignAmount:number;exchangeRate:number;runningBalance:number;isReversed?:number;target?:string|null;createdBy?:string;createdByEmail?:string
     }[];
   };
   const { id } = useParams();
@@ -1060,10 +1076,10 @@ function CustomerDetail({user}:{user:User}) {
                 Sil
               </button>
             )}
-            <NavLink className="mini-btn" to={`/kiymetli-evrak?filtre=ALL&ara=${encodeURIComponent(c.name)}`}>
+            {canOpenModule(user,"INSTRUMENTS")&&<NavLink className="mini-btn" to={`/kiymetli-evrak?filtre=ALL&cariId=${c.id}`}>
               Kıymetli evrak
-            </NavLink>
-            {c.active!==0 && <NavLink className="primary-btn" to={`/satislar/yeni?customerId=${c.id}`}>
+            </NavLink>}
+            {c.active!==0 && canCreateOrder(user) && <NavLink className="primary-btn" to={`/satislar/yeni?customerId=${c.id}`}>
               <Plus />
               Yeni sipariş
             </NavLink>}
@@ -1115,7 +1131,7 @@ function CustomerDetail({user}:{user:User}) {
       <section className="panel advance-panel">
         <div><span className="eyebrow">BAĞLANTI AVANSI</span><h2>Avans ve siparişten düşme</h2><p>Önceden alınan ödeme cariye işlenir. Mevcut borçlardan sonra kalan tutarı makine veya yedek parça siparişinde kullanabilirsiniz.</p></div>
         <div className="advance-balance"><span>Kullanılabilir cari avansı</span><strong>{money(Math.max(0,-c.balance))}</strong><small>Net cari alacak bakiyesi · TL</small></div>
-        <div className="head-actions">{user.permissions?.includes("RECEIPTS")&&<NavLink className="primary-btn" to={`/avanslar?customerId=${c.id}`}><Plus/>Avans gir / hareketleri gör</NavLink>}{user.permissions?.includes("SALES")&&<><NavLink className="mini-btn" to={`/satislar/yeni?customerId=${c.id}`}>Makine siparişinde kullan</NavLink><NavLink className="mini-btn" to={`/yedek-parcalar/yeni?customerId=${c.id}`}>Parça siparişinde kullan</NavLink></>}</div>
+        <div className="head-actions">{user.permissions?.includes("RECEIPTS")&&<NavLink className="primary-btn" to={`/avanslar?customerId=${c.id}`}><Plus/>Avans gir / hareketleri gör</NavLink>}{canCreateOrder(user)&&c.active!==0&&<><NavLink className="mini-btn" to={`/satislar/yeni?customerId=${c.id}`}>Makine siparişinde kullan</NavLink><NavLink className="mini-btn" to={`/yedek-parcalar/yeni?customerId=${c.id}`}>Parça siparişinde kullan</NavLink></>}</div>
         <small>Avans düşümü sipariş formundaki “Cari avansından kullanılacak tutar” alanından yapılır; sipariş onaylandığında bakiyeye yansır. Avans girişini muhasebe veya yönetici yapabilir.</small>
       </section>
       <div className="detail-tabs" id="cari-detay-sekmeleri">
@@ -1153,8 +1169,8 @@ function CustomerDetail({user}:{user:User}) {
             <PanelTitle title="Müşteri bilgileri" />
             <p><span>Vergi no</span><b>{c.taxNumber || "—"}</b></p>
             <p><span>Vergi dairesi</span><b>{c.taxOffice || "—"}</b></p>
-            <p><span>Telefon</span><b>{c.phone || "—"}</b></p>
-            <p><span>E-posta</span><b>{c.email || "—"}</b></p>
+            <p><span>Telefon</span><b>{c.phone?<a href={`tel:${c.phone.replace(/[^+\d]/g,"")}`}>{c.phone}</a>:"—"}</b></p>
+            <p><span>E-posta</span><b>{c.email?<a href={`mailto:${c.email}`}>{c.email}</a>:"—"}</b></p>
             <p><span>Varsayılan vade</span><b>{c.paymentTermDays} gün</b></p>
           </section>
           <section className="panel account-story">
@@ -1162,7 +1178,7 @@ function CustomerDetail({user}:{user:User}) {
             <div className="account-events">
               {ledger.transactions.slice(0,8).map(x=><div key={x.id} className={x.debit>0?"debit":"credit"}>
                 <span className="event-sign">{x.debit>0?"+":"−"}</span>
-                <span><b>{x.description}</b><small>{dateOnly(x.transactionDate)} · {x.createdBy||"Sistem"}{x.createdByEmail&&<> · <span title="Güncel hesap e-postası">{x.createdByEmail}</span></>}</small></span>
+                <span><b>{x.target?<NavLink className="record-link" to={x.target}>{x.description}</NavLink>:x.description}</b><small>{dateOnly(x.transactionDate)} · {x.createdBy||"Sistem"}{x.createdByEmail&&<> · <span title="Güncel hesap e-postası">{x.createdByEmail}</span></>}</small></span>
                 <strong>{x.debit>0?"Borç işlendi":"Alacak işlendi"}<em>{money(x.debit||x.credit)}</em></strong>
               </div>)}
               {!ledger.transactions.length&&<EmptyInline text={readHistory?"Henüz finansal hareket bulunmuyor.":"Finansal geçmiş görüntüleme yetkisi gerekiyor."}/>}
@@ -1172,7 +1188,7 @@ function CustomerDetail({user}:{user:User}) {
       )}
       {tab === "sales" && (
         <section className="panel">
-          <SaleTable sales={data.sales} />
+          <SaleTable user={user} sales={data.sales} />
         </section>
       )}
       {tab === "payments" && (
@@ -1193,7 +1209,7 @@ function CustomerDetail({user}:{user:User}) {
                 <tbody>
                   {data.schedules.map((x) => (
                     <tr key={x.id} className={isOpenCustomerSchedule(x)&&x.dueDate<today?"overdue-row":""}>
-                      <td>{x.saleNumber}</td>
+                      <td><RecordLink kind="sale" id={x.saleId}>{x.saleNumber}</RecordLink></td>
                       <td><b>{dateOnly(x.dueDate)}</b>{isOpenCustomerSchedule(x)&&x.dueDate<today&&<small className="danger-text">Vadesi geçti</small>}</td>
                       <td>{paymentTypeLabel(x.paymentType)}</td>
                       <td>{money(x.amount, x.currency)}{x.paidAmount>0&&<small>Ödenen: {money(x.paidAmount,x.currency)} · Kalan: {money(remainingScheduleAmount(x),x.currency)}</small>}</td>
@@ -1212,7 +1228,7 @@ function CustomerDetail({user}:{user:User}) {
               {data.instruments.map((x) => (
                 <div key={x.id}>
                   <span>
-                    <b>{x.number}</b>
+                    <b><RecordLink kind="instrument" id={x.id}>{x.number}</RecordLink></b>
                     <small>
                       {x.instrumentType === "CHECK" ? "Çek" : "Senet"} ·{" "}
                       {dateOnly(x.dueDate)}
@@ -1240,10 +1256,10 @@ function CustomerDetail({user}:{user:User}) {
         <section className="panel">
           <div className="panel-title">
             <h2>Sevkiyat geçmişi</h2>
-            <NavLink className="primary-btn small" to="/sevkiyatlar/yeni">
+            {canCreateShipment(user)&&c.active!==0&&<NavLink className="primary-btn small" to="/sevkiyatlar/yeni">
               <Plus />
               Sevkiyat oluştur
-            </NavLink>
+            </NavLink>}
           </div>
           <div className="table-wrap">
             <table>
@@ -1260,9 +1276,9 @@ function CustomerDetail({user}:{user:User}) {
                 {data.shipments.map((x) => (
                   <Fragment key={x.id}><tr className="clickable-row" onClick={()=>showShipment(x.id)}>
                     <td>
-                      <b>{x.number}</b>
+                      <b><RecordLink kind="shipment" id={x.id}>{x.number}</RecordLink></b>
                     </td>
-                    <td>{x.saleNumber}</td>
+                    <td><RecordLink kind="sale" id={x.saleId}>{x.saleNumber}</RecordLink></td>
                     <td>{dateOnly(x.plannedDate)}</td>
                     <td>{x.quantities?.map(q=>`${q.quantity.toLocaleString("tr-TR",{maximumFractionDigits:4})} ${q.unit}`).join(" · ")||x.totalQuantity}</td>
                     <td><Status value={x.status} /> <button className="mini-btn">{openShipment===x.id?"Kapat":"Detayı gör"}</button></td>
@@ -1294,7 +1310,9 @@ function Sales({ user }: { user: User }) {
   const from=saleParams.get("baslangic")||"";
   const to=saleParams.get("bitis")||"";
   const updateFilters=(key:string,value:string)=>{const next=new URLSearchParams(saleParams);if(value&&value!=="ALL")next.set(key,value);else next.delete(key);next.delete("sayfa");setSaleParams(next);};
-  const {items:sales,loading,error,reload:load}=useRemoteList<Sale>("/sales");
+  const recordFilters=new URLSearchParams();
+  for(const key of ["customerId","productId","productGroup","orderKind"])if(saleParams.get(key))recordFilters.set(key,saleParams.get(key)!);
+  const {items:sales,loading,error,reload:load}=useRemoteList<Sale>("/sales?"+recordFilters.toString());
   const [message, setMessage] = useState("");
   const submit = async (id: number) => {
     try {
@@ -1309,7 +1327,7 @@ function Sales({ user }: { user: User }) {
   };
   const filtered=sortOrders(sales.filter(x=>{
     const date=(x.orderDate||x.createdAt).slice(0,10);
-    return (saleFilter==="ALL"||(saleFilter==="APPROVED_TOTAL"?["APPROVED","COMPLETED"].includes(x.status):x.status===saleFilter))&&matchesWords(`${x.number} ${x.customerName} ${x.createdBy} ${paymentMethodLabels[x.paymentMethod]||x.paymentMethod}`,saleQuery)&&(!from||date>=from)&&(!to||date<=to);
+    return (saleFilter==="ALL"||(saleFilter==="APPROVED_TOTAL"?["APPROVED","COMPLETED"].includes(x.status):saleFilter==="REPORT_TOTAL"?["APPROVED","COMPLETED","PENDING_APPROVAL"].includes(x.status):x.status===saleFilter))&&matchesWords(`${x.number} ${x.customerName} ${x.createdBy} ${paymentMethodLabels[x.paymentMethod]||x.paymentMethod}`,saleQuery)&&(!from||date>=from)&&(!to||date<=to);
   }),saleSort);
   const setPeriod=(kind:"MONTH"|"YEAR"|"LAST_30")=>{const range=orderDateRange(kind,istanbulToday());const next=new URLSearchParams(saleParams);next.set("baslangic",range.from);next.set("bitis",range.to);next.delete("sayfa");setSaleParams(next);};
   const pageSize=25;
@@ -1333,9 +1351,10 @@ function Sales({ user }: { user: User }) {
       <ScreenGuide title="Siparişin hangi aşamada olduğunu kontrol edin." steps={["Sipariş numarasına tıklayarak ürün ve ödeme detayını açın.","Taslak sipariş hazırsa Onaya gönder düğmesine basın.","Onaylanan sipariş için sevkiyat ve tahsilat ekranlarından devam edin."]}/>
       {message && <Toast text={message} close={() => setMessage("")} />}
       <SavedViews userId={user.id}/>
+      {!!recordFilters.toString()&&<p className="info-note">İlişkili kayıt filtresi açık: yalnızca seçilen ürün veya carinin siparişleri gösterilir. Sipariş tutarları bütün kalemleri kapsar.</p>}
       <ListLoadStatus loading={loading} error={error} onRetry={load}/>
       <section className="panel">
-        <div className="filter-tabs" aria-label="Sipariş durumu">{["ALL","DRAFT","PENDING_APPROVAL","REVISION_REQUESTED","APPROVED_TOTAL","COMPLETED","CANCELLED","REJECTED"].map(value=><button type="button" key={value} className={saleFilter===value?"active":""} onClick={()=>updateFilters("durum",value)}>{value==="ALL"?"Tümü":value==="APPROVED_TOTAL"?"Onaylı ve tamamlanan":statusLabels[value]||value}</button>)}</div>
+        <div className="filter-tabs" aria-label="Sipariş durumu">{["ALL","DRAFT","PENDING_APPROVAL","REVISION_REQUESTED","REPORT_TOTAL","APPROVED_TOTAL","COMPLETED","CANCELLED","REJECTED"].map(value=><button type="button" key={value} className={saleFilter===value?"active":""} onClick={()=>updateFilters("durum",value)}>{value==="ALL"?"Tümü":value==="REPORT_TOTAL"?"Rapor: onaylı + bekleyen":value==="APPROVED_TOTAL"?"Onaylı ve tamamlanan":statusLabels[value]||value}</button>)}</div>
         <div className="toolbar order-finder">
           <label className="search-input"><Search/><input aria-label="Sipariş ara" placeholder="Sipariş no, cari veya oluşturan kişi…" value={saleQuery} onChange={e=>updateFilters("ara",e.target.value)}/></label>
           <label className="field"><span>Başlangıç</span><input type="date" value={from} max={to||undefined} onChange={e=>updateFilters("baslangic",e.target.value)}/></label>
@@ -1343,11 +1362,11 @@ function Sales({ user }: { user: User }) {
           <OrderSortSelect value={saleSort} onChange={value=>updateFilters("sirala",value===defaultOrderSort?"":value)}/>
           <span>{filtered.length} / {sales.length} sipariş</span>
           <button type="button" className="mini-btn" disabled={!filtered.length} onClick={exportOrders}>Excel için CSV indir</button>
-          {(saleQuery||from||to||saleFilter!=="ALL"||saleSort!==defaultOrderSort)&&<button type="button" className="mini-btn" onClick={()=>setSaleParams({})}>Filtreleri temizle</button>}
+          {(saleQuery||from||to||saleFilter!=="ALL"||saleSort!==defaultOrderSort||recordFilters.toString())&&<button type="button" className="mini-btn" onClick={()=>setSaleParams({})}>Filtreleri temizle</button>}
         </div>
         <div className="toolbar"><span>Hızlı dönem:</span><button type="button" className="mini-btn" onClick={()=>setPeriod("MONTH")}>Bu ay</button><button type="button" className="mini-btn" onClick={()=>setPeriod("LAST_30")}>Son 30 gün</button><button type="button" className="mini-btn" onClick={()=>setPeriod("YEAR")}>Bu yıl</button><small>Hızlı dönemler sipariş tarihini kullanır. {orderSortHints[saleSort]}</small></div>
         {from&&to&&from>to&&<p className="error-box">Başlangıç tarihi bitişten sonra olamaz.</p>}
-        <SaleTable
+        <SaleTable user={user}
           sales={filtered.slice((page-1)*pageSize,page*pageSize)}
           emptyText={loading?"Siparişler yükleniyor…":error?"Sipariş listesi alınamadı. Yeniden dene düğmesini kullanın.":sales.length?"Seçtiğiniz filtrelere uygun sipariş bulunamadı. Filtreleri temizleyerek tekrar deneyin.":"Henüz sipariş kaydı yok."}
           action={
@@ -1361,10 +1380,12 @@ function Sales({ user }: { user: User }) {
 }
 
 function SaleTable({
+  user,
   sales,
   action,
   emptyText="Henüz sipariş kaydı yok.",
 }: {
+  user: User;
   sales: Sale[];
   action?: (id: number) => void;
   emptyText?:string;
@@ -1388,22 +1409,22 @@ function SaleTable({
             sales.map((s) => (
               <tr key={s.id}>
                 <td>
-                  <NavLink className="sale-detail-link" to={`/satislar/${s.id}`}>{s.number}</NavLink>
+                  {recordLink("sale",s.id,user.permissions||[]) ? <NavLink className="sale-detail-link" to={recordLink("sale",s.id,user.permissions||[])!}>{s.number}</NavLink> : <b>{s.number}</b>}
                   <small title={`Sisteme ilk oluşturulma: ${formatDate(s.createdAt)}`}>Sipariş tarihi: {s.orderDate ? dateOnly(s.orderDate) : formatDate(s.createdAt)}{s.orderDate && s.orderDate < s.createdAt.slice(0, 10) ? " · geçmiş tarihli" : ""}</small>
                 </td>
-                <td>{s.customerName}</td>
+                <td><RecordLink kind="customer" id={s.customerId}>{s.customerName}</RecordLink></td>
                 <td className="amount">
-                  {money(s.grandTotal, s.currency || "TRY")}
+                  <RecordLink kind="sale" id={s.id}>{money(s.grandTotal, s.currency || "TRY")}</RecordLink>
                   {s.instrumentCount > 0 && (
                     <small>{s.instrumentCount} evrak</small>
                   )}
                 </td>
                 <td>{s.createdBy}</td>
                 <td>
-                  <Status value={s.status} />
+                  <RecordLink kind="sale" id={s.id}><Status value={s.status} /></RecordLink>
                 </td>
                 <td>
-                  <NavLink className="mini-btn doc-link" to={`/satislar/${s.id}/yazdir`} title="Sipariş formunu yazdır veya PDF olarak kaydet"><Printer />PDF</NavLink>
+                  {user.permissions?.includes("SALES")&&<NavLink className="mini-btn doc-link" to={`/satislar/${s.id}/yazdir`} title="Sipariş formunu yazdır veya PDF olarak kaydet"><Printer />PDF</NavLink>}
                 </td>
                 {action && (
                   <td>
@@ -1435,9 +1456,9 @@ function SaleDetail({user}:{user:User}){
   if(!data)return <ListLoadStatus loading={loading} error={error} onRetry={load}/>;
   const s=data.sale;
   const method=`${paymentTypeLabel(s.paymentMethod)}${s.paymentMethod==="CREDIT_CARD"&&s.cardInstallments&&s.cardInstallments>1?` · ${s.cardInstallments} taksit`:""}`;
-  return <><PageHead eyebrow={`${s.customerCode} · ${s.number}`} title={s.customerName} description={`Sipariş tarihi ${dateOnly(s.orderDate || s.createdAt.slice(0, 10))} · ${s.createdBy} tarafından ${formatDate(s.createdAt)} tarihinde girildi.`} action={<div className="head-actions">{["ADMIN","SALES"].includes(user.role)&&(user.role==="ADMIN"||user.permissions?.includes("SALES"))&&<NavLink className="mini-btn" to={`/satislar/yeni?kopya=${s.id}`}>Bu siparişten yeni taslak</NavLink>}{user.permissions?.includes("RECEIPTS")&&<NavLink className="mini-btn" to={`/tahsilatlar?customerId=${s.customerId}`}>Tahsilatlar</NavLink>}{user.permissions?.includes("SHIPMENTS")&&["APPROVED","COMPLETED"].includes(s.status)&&<NavLink className="mini-btn" to={`/sevkiyatlar/yeni?saleId=${s.id}`}>Sevkiyat hazırla</NavLink>}<NavLink className="primary-btn" to={`/satislar/${s.id}/yazdir`}><Printer/>Sipariş PDF</NavLink></div>}/>
+  return <><PageHead eyebrow={`${s.customerCode} · ${s.number}`} title={<RecordLink kind="customer" id={s.customerId}>{s.customerName}</RecordLink>} description={`Sipariş tarihi ${dateOnly(s.orderDate || s.createdAt.slice(0, 10))} · ${s.createdBy} tarafından ${formatDate(s.createdAt)} tarihinde girildi.`} action={<div className="head-actions">{["ADMIN","SALES"].includes(user.role)&&(user.role==="ADMIN"||user.permissions?.includes("SALES"))&&<NavLink className="mini-btn" to={`/satislar/yeni?kopya=${s.id}`}>Bu siparişten yeni taslak</NavLink>}{user.permissions?.includes("RECEIPTS")&&<NavLink className="mini-btn" to={`/tahsilatlar?customerId=${s.customerId}`}>Tahsilatlar</NavLink>}{canCreateShipment(user)&&["APPROVED","COMPLETED"].includes(s.status)&&<NavLink className="mini-btn" to={`/sevkiyatlar/yeni?saleId=${s.id}`}>Sevkiyat hazırla</NavLink>}{canOpenModule(user,"SALES")&&<NavLink className="primary-btn" to={`/satislar/${s.id}/yazdir`}><Printer/>Sipariş PDF</NavLink>}</div>}/>
     {message&&<Toast text={message} close={()=>setMessage("")}/>}
-    <div className="sale-detail-grid"><section className="panel"><PanelTitle title="Satılan ürünler"/><div className="table-wrap"><table><thead><tr><th>Ürün</th><th>Miktar</th><th>Birim fiyat (KDV dahil)</th><th>KDV</th><th>Satır toplamı</th></tr></thead><tbody>{data.items.map(x=><tr key={x.id}><td><b>{x.name}</b><small>{[x.model,x.code].filter(Boolean).join(" · ")}</small></td><td>{x.quantity} {x.unit}{x.shippedQuantity>0&&<small>{x.shippedQuantity} sevk edildi{x.returnedQuantity>0?` · ${x.returnedQuantity} iade`:""}</small>}</td><td>{money(x.lineTotal/x.quantity,s.currency)}</td><td>%{x.vatRate}</td><td className="amount">{money(x.lineTotal,s.currency)}</td></tr>)}</tbody></table></div></section><aside className="panel sale-financial-summary"><PanelTitle title="Finansal özet"/><p><span>Ara toplam (KDV hariç)</span><b>{money(s.subtotal,s.currency)}</b></p><p><span>KDV</span><b>{money(s.vatTotal,s.currency)}</b></p><p className="grand"><span>Genel toplam</span><b>{money(s.grandTotal,s.currency)}</b></p><p><span>Yeni peşinat</span><b>{money(s.downPayment,s.currency)}</b></p><p><span>Cari avansından mahsup</span><b>{money(s.advanceAmount,s.currency)}</b></p>{data.returns.length>0&&<p><span>İade edilen</span><b>− {money(data.returns.reduce((sum,r)=>sum+r.grandTotal,0),s.currency)}</b></p>}<p><span>Sipariş notu</span><b>{s.note||"—"}</b></p><p><span>Ödeme şekli</span><b>{method}</b></p><p><span>Onay yetkilisi</span><b>{s.approvalAssignee||"Belirlenmedi"}</b></p><Status value={s.status}/></aside></div>
+    <div className="sale-detail-grid"><section className="panel"><PanelTitle title="Satılan ürünler"/><div className="table-wrap"><table><thead><tr><th>Ürün</th><th>Miktar</th><th>Birim fiyat (KDV dahil)</th><th>KDV</th><th>Satır toplamı</th></tr></thead><tbody>{data.items.map(x=><tr key={x.id}><td><b><RecordLink kind="product" id={x.productId}>{x.name}</RecordLink></b><small>{[x.model,x.code].filter(Boolean).join(" · ")}</small></td><td>{x.quantity} {x.unit}{x.shippedQuantity>0&&<small>{x.shippedQuantity} sevk edildi{x.returnedQuantity>0?` · ${x.returnedQuantity} iade`:""}</small>}</td><td>{money(x.lineTotal/x.quantity,s.currency)}</td><td>%{x.vatRate}</td><td className="amount">{money(x.lineTotal,s.currency)}</td></tr>)}</tbody></table></div></section><aside className="panel sale-financial-summary"><PanelTitle title="Finansal özet"/><p><span>Ara toplam (KDV hariç)</span><b>{money(s.subtotal,s.currency)}</b></p><p><span>KDV</span><b>{money(s.vatTotal,s.currency)}</b></p><p className="grand"><span>Genel toplam</span><b>{money(s.grandTotal,s.currency)}</b></p><p><span>Yeni peşinat</span><b>{money(s.downPayment,s.currency)}</b></p><p><span>Cari avansından mahsup</span><b>{money(s.advanceAmount,s.currency)}</b></p>{data.returns.length>0&&<p><span>İade edilen</span><b>− {money(data.returns.reduce((sum,r)=>sum+r.grandTotal,0),s.currency)}</b></p>}<p><span>Sipariş notu</span><b>{s.note||"—"}</b></p><p><span>Ödeme şekli</span><b>{method}</b></p><p><span>Onay yetkilisi</span><b>{s.approvalAssignee||"Belirlenmedi"}</b></p><Status value={s.status}/></aside></div>
     <section className="panel sale-schedule"><div className="panel-title"><h2>Ödeme ve vade planı</h2>{data.schedule.some(x=>x.instrumentId)&&user.permissions?.includes("INSTRUMENTS")&&<NavLink to={`/kiymetli-evrak?filtre=ALL&siparis=${encodeURIComponent(s.number)}`}>Bu siparişin çek / senetleri <ChevronRight/></NavLink>}</div>{data.schedule.length?<div className="compact-list">{data.schedule.map(x=><div key={x.sequenceNo}><span><b>{x.sequenceNo===0?"Peşinat":`${data.schedule.filter(y=>y.sequenceNo>0&&y.sequenceNo<=x.sequenceNo).length}. ödeme`} · {paymentTypeLabel(x.paymentType)}</b><small>{dateOnly(x.dueDate)}{x.instrumentNumber?` · ${x.instrumentNumber}${x.instrumentStatus==="PLANNED"?" · teslim alınmadı":""}`:""}</small></span><strong>{money(x.amount,x.currency)}<small>{x.paidAmount?`${money(x.paidAmount,x.currency)} ödendi`:"Ödeme bekleniyor"}</small></strong><Status value={x.status}/></div>)}</div>:<p className="info-note pad">{s.paymentMethod==="CREDIT_CARD"?"Kredi kartıyla tahsil edilir; vade planı oluşmaz.":s.paymentMethod==="CASH"?"Peşin tahsil edilir; vade planı oluşmaz.":"Vade planı yok."}</p>}</section>
     <SaleAmendPanel data={data} canAmend={user.role==="ADMIN"} onDone={(text)=>{setMessage(text);load();}}/>
     <SaleReturnPanel data={data} canReturn={user.role==="ADMIN"} onDone={(text)=>{setMessage(text);load();}}/>
@@ -1474,9 +1495,9 @@ function SpareParts({user}:{user:User}) {
     <section className="panel"><PanelTitle title="Parça kataloğu"/>
       <div className="form-grid"><label className="field"><span>Parça ara</span><input value={search} onChange={e=>{setSearch(e.target.value);setPage(1);}} placeholder="Kod veya ad"/></label><label className="field"><span>Tür</span><select value={category} onChange={e=>{setCategory(e.target.value);setPage(1);}}><option value="">Tüm parçalar</option>{Object.entries(partCategoryLabels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>{canWrite&&<button className="mini-btn" onClick={()=>setShowForm(!showForm)}>Yerel parça ekle</button>}</div>
       {showForm&&<form onSubmit={save} className="form-grid">{(["code","name","unit"] as const).map(k=><label className="field" key={k}><span>{{code:"Parça kodu",name:"Parça adı",unit:"Birim"}[k]}</span><input required value={part[k]} onChange={e=>setPart({...part,[k]:e.target.value})}/></label>)}<label className="field"><span>Parça türü</span><select value={part.partCategory} onChange={e=>setPart({...part,partCategory:e.target.value})}>{Object.entries(partCategoryLabels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>{(["unitPrice","stockQuantity"] as const).map(k=><label className="field" key={k}><span>{{unitPrice:"Birim fiyat (TL)",stockQuantity:"Stok miktarı"}[k]}</span><input required type="number" min="0" step="0.01" value={part[k]} onChange={e=>setPart({...part,[k]:Number(e.target.value)})}/></label>)}<label className="field"><span>KDV (%)</span><select value={part.vatRate} onChange={e=>setPart({...part,vatRate:Number(e.target.value)})}>{VAT_RATES.map(rate=><option key={rate} value={rate}>%{rate}</option>)}</select></label><button className="primary-btn" disabled={busy}>{busy?"Kaydediliyor…":"Parçayı kaydet"}</button></form>}
-      <div className="table-wrap"><table><thead><tr><th>Kod / Parça</th><th>Tür</th><th>Stok</th><th>Birim fiyat</th></tr></thead><tbody>{visibleProducts.map(p=><tr key={p.id}><td><b>{p.name}</b><small>{p.code}</small></td><td>{partCategoryLabels[p.partCategory]}</td><td>{p.stockQuantity} {p.unit}</td><td>{money(p.unitPrice)}</td></tr>)}{!filteredProducts.length&&<tr><td colSpan={4}>{products.length?"Aramanıza uygun parça bulunamadı.":"Henüz parça kaydı yok."}</td></tr>}</tbody></table></div>
+      <div className="table-wrap"><table><thead><tr><th>Kod / Parça</th><th>Tür</th><th>Stok</th><th>Birim fiyat</th></tr></thead><tbody>{visibleProducts.map(p=><tr key={p.id}><td><b><RecordLink kind="product" id={p.id}>{p.name}</RecordLink></b><small>{p.code}</small></td><td>{partCategoryLabels[p.partCategory]}</td><td>{p.stockQuantity} {p.unit}</td><td>{money(p.unitPrice)}</td></tr>)}{!filteredProducts.length&&<tr><td colSpan={4}>{products.length?"Aramanıza uygun parça bulunamadı.":"Henüz parça kaydı yok."}</td></tr>}</tbody></table></div>
       <CatalogPager page={currentPage} total={filteredProducts.length} pageSize={10} onChange={setPage}/>
-    </section><section className="panel"><PanelTitle title="Carilerin yedek parça siparişleri"/><SaleTable sales={orders} action={canWrite?submit:undefined}/></section></>;
+    </section><section className="panel"><PanelTitle title="Carilerin yedek parça siparişleri"/><SaleTable user={user} sales={orders} action={canWrite?submit:undefined}/></section></>;
 }
 
 function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
@@ -2351,17 +2372,9 @@ function normalizeVat(rate: number) {
 
 
 /** Verilen tarihe gün ekler (YYYY-AA-GG). */
-function addDaysTo(date: string, days: number) {
-  const value = new Date(`${date}T12:00:00Z`);
-  value.setUTCDate(value.getUTCDate() + days);
-  return value.toISOString().slice(0, 10);
-}
+function addDaysTo(date: string, days: number) { return addBusinessDays(date,days); }
 
-function addDaysToToday(days: number) {
-  const date = new Date();
-  date.setDate(date.getDate() + days);
-  return date.toISOString().slice(0, 10);
-}
+function addDaysToToday(days: number) { return addBusinessDays(istanbulToday(),days); }
 function Approvals({ user }: { user: User }) {
   const {items,loading,error,reload:load}=useRemoteList<Approval>("/approvals");
   const [query,setQuery]=useState("");
@@ -2415,7 +2428,7 @@ function Approvals({ user }: { user: User }) {
                       <ScrollText />
                     </span>
                     <div>
-                      <small>{a.saleNumber}{a.revision ? " · SİPARİŞ REVİZYONU ONAYI" : ""}</small>
+                      <small><RecordLink kind="sale" id={a.saleId}>{a.saleNumber}</RecordLink>{a.revision ? " · SİPARİŞ REVİZYONU ONAYI" : ""}</small>
                       <h3>{a.customerName}</h3>
                       <p>
                         {a.requestedBy} tarafından gönderildi ·{" "}
@@ -2496,6 +2509,7 @@ function Approvals({ user }: { user: User }) {
 }
 
 type Shipment = {
+  customerId?:number;
   id: number;
   number: string;
   status: string;
@@ -2513,7 +2527,12 @@ type Shipment = {
   quantities?: {unit:string;quantity:number}[];
 };
 
-function Receipts({ user, advanceOnly=false }: { user: User; advanceOnly?:boolean }) {
+function Receipts(props: { user: User; advanceOnly?:boolean }) {
+  const [params]=useSearchParams();
+  return <ReceiptsContent key={[params.get("customerId"),params.get("scheduleId"),params.get("receiptId")].join(":")} {...props}/>;
+}
+
+function ReceiptsContent({ user, advanceOnly=false }: { user: User; advanceOnly?:boolean }) {
   const [searchParams]=useSearchParams();
   const [saving,setSaving]=useState(false);
   const [advanceRefresh,setAdvanceRefresh]=useState(0);
@@ -2535,6 +2554,7 @@ function Receipts({ user, advanceOnly=false }: { user: User; advanceOnly?:boolea
       currency: string;
       foreignAmount: number;
       exchangeRate: number;
+      target?: string | null;
       sourceType: string;
       sourceId: number;
       runningBalance: number;
@@ -2693,8 +2713,8 @@ function Receipts({ user, advanceOnly=false }: { user: User; advanceOnly?:boolea
         )}
       </section>
       {!advanceOnly&&ledger&&<section className="due-picker panel"><div className="due-picker-head"><div><span className="eyebrow">AÇIK VADELER</span><h2>Hangi ödemeyi tahsil ediyorsunuz?</h2><p>Normal taksit, çek ve senetlerin tamamı burada görünür. Vadesi gelmemiş evrak da erken tahsil edilebilir.</p></div><button className={receiptMode==="GENERAL"?"mini-btn active":"mini-btn"} onClick={()=>{setReceiptMode("GENERAL");setScheduleId(0);setReceiptAmount("")}}>Vadeden bağımsız ödeme</button></div><div className="due-options">{ledger.schedules.map(x=>{const overdue=x.dueDate<istanbulToday();const instrument=["CHECK","PROMISSORY_NOTE"].includes(x.paymentType);return <button key={x.id} className={`${scheduleId===x.id&&receiptMode!=="GENERAL"?"selected":""} ${overdue?"overdue":""}`} onClick={()=>chooseSchedule(x.id)}><span><b>{x.saleNumber} · {paymentTypeLabel(x.paymentType)}</b><small>{overdue?"Vadesi geçti":x.dueDate>istanbulToday()&&instrument?"Erken tahsil edilebilir":"Vade"} · {dateOnly(x.dueDate)}</small>{instrument&&<small>{x.instrumentNumber||"Evrak hazırlanıyor"}</small>}</span><strong>{money(x.remainingAmount,x.currency)}<small>{x.paidAmount>0?`${money(x.paidAmount,x.currency)} ödendi`:instrument?"Evrak tutarı":"Kalan taksit"}</small></strong></button>})}{!ledger.schedules.length&&<EmptyInline text="Bu müşterinin açık taksit, çek veya senedi bulunmuyor. Serbest tahsilat kullanabilirsiniz."/>}</div></section>}
-      {advanceOnly&&ledger&&<section className="panel advance-panel"><div className="advance-balance"><span>Kullanılabilir avans</span><strong>{money(Math.max(0,-ledger.customer.balance))}</strong><small>Mevcut borçlardan sonra kalan net cari alacak</small></div>{["ADMIN","ACCOUNTING"].includes(user.role)&&<AdvanceBalanceEditor key={`balance-${customerId}`} customerId={customerId} balance={ledger.customer.balance} onSaved={text=>{setMessage(text);load();}}/>}<div className="head-actions">{user.permissions?.includes("SALES")&&<><NavLink className="primary-btn" to={`/satislar/yeni?customerId=${customerId}`}>Makine siparişinde kullan</NavLink><NavLink className="mini-btn" to={`/yedek-parcalar/yeni?customerId=${customerId}`}>Parça siparişinde kullan</NavLink></>}<NavLink className="mini-btn" to={`/musteriler/${customerId}`}>Cari detayına dön</NavLink></div>{!["ADMIN","ACCOUNTING"].includes(user.role)&&<p>Avans girişi için muhasebe veya yönetici yetkisi gerekir. Bu ekranda bakiye ve hareketleri inceleyebilirsiniz.</p>}</section>}
-      {advanceOnly&&ledger&&<CheckAdvanceHistory key={customerId} customerId={customerId} refresh={advanceRefresh}/>}
+      {advanceOnly&&ledger&&<section className="panel advance-panel"><div className="advance-balance"><span>Kullanılabilir avans</span><strong>{money(Math.max(0,-ledger.customer.balance))}</strong><small>Mevcut borçlardan sonra kalan net cari alacak</small></div>{["ADMIN","ACCOUNTING"].includes(user.role)&&<AdvanceBalanceEditor key={`balance-${customerId}`} customerId={customerId} balance={ledger.customer.balance} onSaved={text=>{setMessage(text);load();}}/>}<div className="head-actions">{canCreateOrder(user)&&<><NavLink className="primary-btn" to={`/satislar/yeni?customerId=${customerId}`}>Makine siparişinde kullan</NavLink><NavLink className="mini-btn" to={`/yedek-parcalar/yeni?customerId=${customerId}`}>Parça siparişinde kullan</NavLink></>}<NavLink className="mini-btn" to={`/musteriler/${customerId}`}>Cari detayına dön</NavLink></div>{!["ADMIN","ACCOUNTING"].includes(user.role)&&<p>Avans girişi için muhasebe veya yönetici yetkisi gerekir. Bu ekranda bakiye ve hareketleri inceleyebilirsiniz.</p>}</section>}
+      {advanceOnly&&ledger&&<CheckAdvanceHistory key={customerId} customerId={customerId} refresh={advanceRefresh} canViewInstruments={!!user.permissions?.includes("INSTRUMENTS")}/>}
       {advanceOnly&&ledger&&<AdvanceCorrections key={`corr-${customerId}`} customerId={customerId} receipts={ledger.advanceReceipts||[]} opening={ledger.opening||null} canEdit={["ADMIN","ACCOUNTING"].includes(user.role)} onSaved={(text)=>{setMessage(text);load();}}/>}
       {!advanceOnly&&ledger&&<ReceiptHistory key={`history-${customerId}`} rows={ledger.receipts||[]} canEdit={["ADMIN","ACCOUNTING"].includes(user.role)} onSaved={text=>{setMessage(text);load();}}/>}
       {ledger && (
@@ -2928,9 +2948,9 @@ function Shipments({ user }: { user: User }) {
                 </span>
                 <div>
                   <small>
-                    {item.number} · {item.saleNumber}
+                    <RecordLink kind="shipment" id={item.id}>{item.number}</RecordLink> · <RecordLink kind="sale" id={item.saleId}>{item.saleNumber}</RecordLink>
                   </small>
-                  <h3>{item.customerName}</h3>
+                  <h3><RecordLink kind="customer" id={item.customerId}>{item.customerName}</RecordLink></h3>
                   <p>{item.deliveryAddress}</p>
                 </div>
                 <div>
@@ -3268,11 +3288,24 @@ function Instruments({ user }: { user: User }) {
   const [items, setItems] = useState<Instrument[]>([]);
   const [customers,setCustomers]=useState<Customer[]>([]);
   const [message, setMessage] = useState("");
+  const [instrumentLoadError,setInstrumentLoadError]=useState("");
+  const [instrumentLoading,setInstrumentLoading]=useState(true);
+  const loadController=useRef<AbortController|null>(null);
+  const mutationLock=useRef(false);
+  const [instrumentBusy,setInstrumentBusy]=useState(false);
+  const runInstrumentMutation=async(action:()=>Promise<void>)=>{
+    if(mutationLock.current)return;
+    mutationLock.current=true;setInstrumentBusy(true);
+    try{await action();}finally{mutationLock.current=false;setInstrumentBusy(false);}
+  };
   const [instrumentParams, setInstrumentParams] = useSearchParams();
   const filter = instrumentScope(instrumentParams);
   const changeFinder=(name:string,value:string,replace=false)=>setInstrumentParams(updateInstrumentFinder(instrumentParams,name,value),{replace});
   const setFilter = (value:string) => changeFinder("filtre",value);
-  const [openId,setOpenId]=useState<number|null>(null);
+  const [openState,setOpenState]=useState<{scope:string;id:number|null}>({scope:"",id:null});
+  const requestedCard=Number(instrumentParams.get("kayit"));
+  const openId=openState.scope===instrumentParams.toString()?openState.id:Number.isSafeInteger(requestedCard)&&requestedCard>0?requestedCard:null;
+  const setOpenId=(id:number|null)=>setOpenState({scope:instrumentParams.toString(),id});
   const [activeAction,setActiveAction]=useState<Record<number,"COLLECT"|"DISCOUNT"|"ENDORSE"|"OTHER"|null>>({});
   const [helpOpen,setHelpOpen]=useState(true);
   const [states, setStates] = useState<Record<number, string>>({});
@@ -3291,22 +3324,25 @@ function Instruments({ user }: { user: User }) {
   const query=instrumentParams.get("ara")||instrumentParams.get("siparis")||"";
   const setQuery=(value:string)=>changeFinder("ara",value,true);
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
-  const customerFilter=instrumentParams.get("cari")||"";
-  const setCustomerFilter=(value:string)=>changeFinder("cari",value);
+  const legacyCustomer=instrumentParams.get("cari")||"";
+  const customerFilter=instrumentParams.get("cariId")||(legacyCustomer?"legacy:"+legacyCustomer:"");
+  const setCustomerFilter=(value:string)=>changeFinder("cariId",value);
   const typeFilter=instrumentParams.get("tur")||"";
   const setTypeFilter=(value:string)=>changeFinder("tur",value);
   const dueFrom=instrumentParams.get("vadeBaslangic")||"";
   const setDueFrom=(value:string)=>changeFinder("vadeBaslangic",value);
   const dueTo=instrumentParams.get("vadeBitis")||"";
   const setDueTo=(value:string)=>changeFinder("vadeBitis",value);
-  const sort=instrumentParams.get("sirala")||"DUE_ASC";
+  const requestedSort=instrumentParams.get("sirala")||"DUE_ASC";
+  const sort=["DUE_ASC","DUE_DESC","AMOUNT_DESC","CUSTOMER"].includes(requestedSort)?requestedSort:"DUE_ASC";
   const setSort=(value:string)=>changeFinder("sirala",value);
   const [view, setView] = useState<"list" | "orders" | "cards">(() => {
     try { const saved = localStorage.getItem("celmak.instrumentView"); return saved === "cards" || saved === "orders" ? saved : "list"; } catch { return "list"; }
   });
   const finderScope=instrumentParams.toString();
   const [focusState,setFocusState]=useState<{scope:string;id:number|null}>({scope:"",id:null});
-  const focusId=focusState.scope===finderScope?focusState.id:null;
+  const requestedInstrument=Number(instrumentParams.get("kayit"));
+  const focusId=focusState.scope===finderScope?focusState.id:Number.isSafeInteger(requestedInstrument)&&requestedInstrument>0?requestedInstrument:null;
   const setFocusId=(id:number|null)=>setFocusState({scope:finderScope,id});
   const changeView = (next: "list" | "orders" | "cards") => {
     setView(next);
@@ -3315,12 +3351,16 @@ function Instruments({ user }: { user: User }) {
   };
   const allowed = ["ADMIN", "ACCOUNTING", "AUDITOR"].includes(user.role);
   const load = useCallback(() => {
-    if (allowed)
-      Promise.all([
-        api<Instrument[]>("/instruments"),
-        api<Config>("/configuration"),
-        api<Customer[]>("/customers"),
+    if (!allowed)return Promise.resolve();
+    loadController.current?.abort();
+    const controller=new AbortController();loadController.current=controller;
+    setInstrumentLoading(true);setInstrumentLoadError("");
+    return Promise.all([
+        api<Instrument[]>("/instruments",{signal:controller.signal}),
+        api<Config>("/configuration",{signal:controller.signal}),
+        api<Customer[]>("/customers",{signal:controller.signal}),
       ]).then(([rows, config, customerRows]) => {
+        if(controller.signal.aborted)return;
         setItems(rows);
         setCustomers(customerRows);
         setDetails(
@@ -3353,24 +3393,27 @@ function Instruments({ user }: { user: User }) {
         );
         setDiscounts((current) => Object.fromEntries(rows.map((x) => [x.id, current[x.id] || { company: "", rate: 0, pricingMethod:"ANNUAL", commission:0, tax:0, fee: 0, withRecourse:true, date: istanbulToday(), note: "" }])));
         setEndorsements((current)=>Object.fromEntries(rows.map((x)=>[x.id,current[x.id]||{counterpartyCustomerId:0,settlementAmount:x.amount,date:istanbulToday(),reference:"",note:""}])));
-      });
+      }).catch(error=>{if(!controller.signal.aborted)setInstrumentLoadError(error instanceof Error?error.message:"Evraklar yüklenemedi.");})
+        .finally(()=>{if(!controller.signal.aborted)setInstrumentLoading(false);});
   }, [allowed]);
   useEffect(() => {
-    load();
+    let active=true;
+    void Promise.resolve().then(()=>{if(active)return load();});
+    return()=>{active=false;loadController.current?.abort();};
   }, [load]);
-  const saveDetail = async (item: Instrument) => {
+  const saveDetail = async (item: Instrument) => runInstrumentMutation(async()=>{
     try {
       await api(`/instruments/${item.id}`, {
         method: "PUT",
         body: JSON.stringify(details[item.id]),
       });
       setMessage("Evrak bilgileri tamamlandı.");
-      load();
+      await load();
     } catch (e) {
       setMessage((e as Error).message);
     }
-  };
-  const move = async (item: Instrument, forcedStatus?: string) => {
+  });
+  const move = async (item: Instrument, forcedStatus?: string) => runInstrumentMutation(async()=>{
     const status = forcedStatus || states[item.id];
     if (!status) return setMessage("Yeni durum seçin.");
     const collection = collections[item.id];
@@ -3397,28 +3440,28 @@ function Instruments({ user }: { user: User }) {
           ? "Tahsilat kuru ve kur farkıyla birlikte kaydedildi."
           : "Kıymetli evrak hareketi kaydedildi.",
       );
-      load();
+      await load();
     } catch (e) {
       setMessage((e as Error).message);
     }
-  };
-  const discount = async (item: Instrument) => {
+  });
+  const discount = async (item: Instrument) => runInstrumentMutation(async()=>{
     const value=discounts[item.id];
     if(!value?.company) return setMessage("Çekin kırdırıldığı banka veya finansman firmasını yazın.");
     try {
       const result=await api<{message:string}>(`/instruments/${item.id}/discount`,{method:"POST",body:JSON.stringify({company:value.company,discountRate:value.rate,pricingMethod:value.pricingMethod,commissionAmount:value.commission,taxAmount:value.tax,feeAmount:value.fee,withRecourse:value.withRecourse,transactionDate:value.date,note:value.note})});
-      setMessage(result.message); load();
+      setMessage(result.message); await load();
     } catch(e){setMessage((e as Error).message)}
-  };
-  const endorse = async (item:Instrument) => {
+  });
+  const endorse = async (item:Instrument) => runInstrumentMutation(async()=>{
     const value=endorsements[item.id];
     if(!value?.counterpartyCustomerId) return setMessage("Çekin verileceği tedarikçi carisini seçin.");
     if(!value.reference.trim()) return setMessage("Kapatılacak alış faturası veya borç referansını yazın.");
     try {
       const result=await api<{message:string}>(`/instruments/${item.id}/endorse`,{method:"POST",body:JSON.stringify({counterpartyCustomerId:value.counterpartyCustomerId,settlementAmount:value.settlementAmount,transactionDate:value.date,documentReference:value.reference,note:value.note||undefined})});
-      setMessage(result.message); load();
+      setMessage(result.message); await load();
     } catch(e){setMessage((e as Error).message)}
-  };
+  });
   const closedInstrument = (x: Instrument) => ["COLLECTED", "CANCELLED", "ENDORSED", "ASSIGNED"].includes(x.status);
   const inTab = (x: Instrument, tab: string) =>
     tab === "ALL" ||
@@ -3458,13 +3501,13 @@ function Instruments({ user }: { user: User }) {
     ? items.filter((x) => x.id === focusId)
     : items.filter((x) => inTab(x, filter))
         .filter((x) =>
-          (!customerFilter || x.customerName === customerFilter) &&
+          matchesInstrumentCustomer(x,instrumentParams) &&
           (!typeFilter || x.instrumentType === typeFilter) &&
           (!dueFrom || x.dueDate >= dueFrom) &&
           (!dueTo || x.dueDate <= dueTo) &&
           matchesSearch(x))
         .sort(sorters[sort]);
-  const customerNames = Array.from(new Set(items.map((x) => x.customerName))).sort((a, b) => a.localeCompare(b, "tr"));
+  const instrumentCustomers=Array.from(new Map(items.filter(x=>x.customerId).map(x=>[x.customerId!,{id:x.customerId!,name:x.customerName,code:x.customerCode}])).values()).sort((a,b)=>a.name.localeCompare(b.name,"tr")||a.id-b.id);
   const clearFinder = () => setInstrumentParams({filtre:filter});
   const openFocused = (id: number) => { setFocusId(id); setOpenId(id); window.scrollTo({ top: 0, behavior: "smooth" }); };
   const instrumentRow = (x: Instrument) => {
@@ -3472,7 +3515,7 @@ function Instruments({ user }: { user: User }) {
     return (
       <tr key={x.id} className={x.daysToDue < 0 && !closedInstrument(x) ? "overdue-row" : ""} onClick={() => openFocused(x.id)}>
         <td><b>{dateOnly(x.dueDate)}</b><small className={x.daysToDue < 0 && !closedInstrument(x) ? "danger-text" : ""}>{closedInstrument(x) ? "Kapandı" : x.daysToDue < 0 ? `${Math.abs(x.daysToDue)} gün gecikti` : x.daysToDue === 0 ? "Bugün" : `${x.daysToDue} gün kaldı`}</small></td>
-        <td><b>{x.customerName}</b><small>{x.saleNumber ? <button type="button" className="link-btn" title="Bu siparişin bütün evraklarını göster" onClick={(e) => { e.stopPropagation(); setQuery(x.saleNumber); setFocusId(null); }}>{x.saleNumber}</button> : "Bağlantı çeki"}</small></td>
+        <td><b><RecordLink kind="customer" id={x.customerId}>{x.customerName}</RecordLink></b><small>{x.saleNumber ? <RecordLink kind="sale" id={x.saleId}>{x.saleNumber}</RecordLink> : "Bağlantı çeki"}</small></td>
         <td><b>{x.instrumentType === "CHECK" ? "Çek" : "Senet"}</b><small>{x.number}</small></td>
         <td>{incompleteRow ? <span className="import-chip warn">Bilgi eksik</span> : <><b>{x.serialNumber}</b><small>{[x.bankName, x.issuer].filter(Boolean).join(" · ")}</small></>}</td>
         <td className="num"><b>{money(x.amount, x.currency)}</b>{x.currency !== "TRY" && <small>{money(x.tryAmount)}</small>}</td>
@@ -3484,7 +3527,7 @@ function Instruments({ user }: { user: User }) {
   // Siparişe göre görünüm: aynı siparişin evrakları tek başlık altında; başlıklar en yakın açık vadeye göre sıralanır.
   const instrumentGroups = Array.from(
     shown.reduce((map, x) => {
-      const key = x.saleNumber || `bag-${x.customerName}`;
+      const key = instrumentGroupKey(x);
       map.set(key, [...(map.get(key) || []), x]);
       return map;
     }, new Map<string, Instrument[]>()),
@@ -3496,6 +3539,7 @@ function Instruments({ user }: { user: User }) {
       saleNumber: groupItems[0].saleNumber,
       saleId: groupItems[0].saleId,
       customerName: groupItems[0].customerName,
+      customerCode: groupItems[0].customerCode,
       items: groupItems,
       total: groupItems.reduce((t, x) => t + x.tryAmount, 0),
       overdue: openItems.filter((x) => x.daysToDue < 0).length,
@@ -3521,6 +3565,10 @@ function Instruments({ user }: { user: User }) {
       />
       <SavedViews userId={user.id}/>
       {message && <Toast text={message} close={() => setMessage("")} />}
+      <ListLoadStatus loading={instrumentLoading} error={instrumentLoadError} onRetry={load}/>
+      {instrumentBusy&&<p className="info-note" role="status">İşlem kaydediliyor; kayıtlar güncellenene kadar lütfen bekleyin.</p>}
+      {dueFrom&&dueTo&&dueFrom>dueTo&&<p className="error-box" role="alert">Vade başlangıcı bitiş tarihinden sonra olamaz. Tarih aralığını düzeltin.</p>}
+      <fieldset className="instrument-workspace" disabled={instrumentBusy||instrumentLoading||!!instrumentLoadError} aria-busy={instrumentBusy||instrumentLoading}>
       <section className="panel instrument-finder">
         <label className="search-input finder-search">
           <Search />
@@ -3529,7 +3577,8 @@ function Instruments({ user }: { user: User }) {
         </label>
         <select aria-label="Cari süzgeci" value={customerFilter} onChange={(e) => { setCustomerFilter(e.target.value); setFocusId(null); }}>
           <option value="">Tüm cariler</option>
-          {customerNames.map((name) => <option key={name} value={name}>{name}</option>)}
+          {legacyCustomer&&!instrumentParams.get("cariId")&&<option value={"legacy:"+legacyCustomer}>{legacyCustomer} (eski isim filtresi)</option>}
+          {instrumentCustomers.map(c=><option key={c.id} value={String(c.id)}>{c.name} · {c.code||`Cari #${c.id}`}</option>)}
         </select>
         <select aria-label="Evrak türü" value={typeFilter} onChange={(e) => { setTypeFilter(e.target.value); setFocusId(null); }}>
           <option value="">Çek ve senet</option>
@@ -3636,7 +3685,7 @@ function Instruments({ user }: { user: User }) {
               <div className={`instrument-group ${expanded ? "open" : ""}`} key={g.key}>
                 <button type="button" className="instrument-group-head" aria-expanded={expanded} onClick={() => setOpenGroups((cur) => ({ ...cur, [g.key]: !expanded }))}>
                   <ChevronRight className="group-chevron" />
-                  <span className="group-title"><b>{g.saleNumber || "Bağlantı / avans çekleri"}</b><small>{g.customerName}</small></span>
+                  <span className="group-title"><b>{g.saleNumber || "Bağlantı / avans çekleri"}</b><small>{g.customerName}{g.customerCode?` · ${g.customerCode}`:""}</small></span>
                   <span className="group-meta">
                     <em>{g.items.length} evrak</em>
                     {g.overdue > 0 && <em className="danger">{g.overdue} vadesi geçti</em>}
@@ -3702,9 +3751,9 @@ function Instruments({ user }: { user: User }) {
                 </span>
                 <div>
                   <small>
-                    {item.number} · {item.saleNumber}
+                    <RecordLink kind="instrument" id={item.id}>{item.number}</RecordLink> · <RecordLink kind="sale" id={item.saleId}>{item.saleNumber}</RecordLink>
                   </small>
-                  <h3>{item.customerName}</h3>
+                  <h3><RecordLink kind="customer" id={item.customerId}>{item.customerName}</RecordLink></h3>
                   <p>
                     <span className={`currency-badge ${item.currency.toLowerCase()}`}>{item.currency}</span>
                     {item.instrumentType === "CHECK" ? "Çek" : "Senet"} · <b>{money(item.amount, item.currency)}</b>
@@ -3931,6 +3980,7 @@ function Instruments({ user }: { user: User }) {
         )}
       </div>
       )}
+      </fieldset>
     </>
   );
 }
@@ -4314,7 +4364,7 @@ function SecuritySettings() {
 }
 
 function AuditLogs({user}:{user:User}) {
-  type AuditLog={id:number;action:string;entityType:string;entityId:string;correlationId:string;createdAt:string;actor:string|null;actorEmail:string|null;actorEmailSource:"RECORDED"|"CURRENT"|"NONE"};
+  type AuditLog={id:number;action:string;entityType:string;entityId:string;correlationId:string;createdAt:string;actor:string|null;actorEmail:string|null;actorEmailSource:"RECORDED"|"CURRENT"|"NONE";target?:string|null};
   const [params,setParams]=useSearchParams();
   const exportLock=useRef(false);const [exporting,setExporting]=useState(false);const [exportError,setExportError]=useState("");
   const allowed=["ADMIN","AUDITOR"].includes(user.role)&&(user.role==="ADMIN"||!!user.permissions?.includes("AUDIT"));
@@ -4342,8 +4392,7 @@ function AuditLogs({user}:{user:User}) {
     {exportError&&<div className="error-box" role="alert">{exportError}</div>}
     <p className="info-note">Yeni işlemlerde işlem anındaki e-posta korunur. Eski kayıtlarda adresin yanındaki “güncel hesap” ibaresi, e-postanın işlem tarihinde kaydedilmediğini belirtir.</p>
     <section className="panel"><div className="audit-list">{logs.map(log=>{
-      const id=Number(log.entityId);const can=(permission:string)=>user.role==="ADMIN"||user.permissions?.includes(permission);
-      const target=id>0&&log.entityType==="sale"&&can("SALES")?`/satislar/${id}`:id>0&&log.entityType==="customer"&&can("CUSTOMERS")?`/musteriler/${id}`:id>0&&log.entityType==="shipment"&&can("SHIPMENTS")?`/sevkiyatlar?kayit=${id}`:undefined;
+      const target=log.target;
       return <div key={log.id}><span className="audit-dot"/><div><b>{actionLabel(log.action)}</b><p>{log.actor||"Sistem"}{log.actorEmail&&<small className="audit-email">{log.actorEmail}{log.actorEmailSource==="CURRENT"&&" (güncel hesap)"}</small>} · {target?<NavLink to={target}>{auditEntityLabel(log.entityType)} #{log.entityId}</NavLink>:`${auditEntityLabel(log.entityType)} #${log.entityId}`}</p></div><code title={log.correlationId}>{log.correlationId.slice(0,8)}</code><time>{formatDate(log.createdAt)}</time></div>;
     })}{!loading&&!error&&!logs.length&&<EmptyInline text="Bu filtrelere uygun işlem kaydı bulunamadı."/>}</div></section>
     {data&&<nav className="catalog-pager no-print" aria-label="İşlem geçmişi sayfaları"><button type="button" className="mini-btn" disabled={data.page<=1} onClick={()=>update("page",String(data.page-1))}>Önceki</button><span>{data.page} / {Math.max(1,Math.ceil(data.total/data.pageSize))}</span><button type="button" className="mini-btn" disabled={data.page*data.pageSize>=data.total} onClick={()=>update("page",String(data.page+1))}>Sonraki</button></nav>}

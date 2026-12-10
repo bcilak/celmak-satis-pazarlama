@@ -507,6 +507,16 @@
 
 /* ---- Bildirim zili ---- */
 .notification-bell{position:relative}
+.instrument-workspace{border:0;margin:0;padding:0;min-width:0;width:100%}
+.record-link{color:inherit;text-decoration:underline;text-decoration-color:#9c727b;text-underline-offset:3px}
+.record-link:hover{color:var(--green2);text-decoration-thickness:2px}
+.record-link:focus-visible{outline:2px solid var(--green2);outline-offset:3px;border-radius:3px}
+.product-detail{padding:24px}.product-detail dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:20px}.product-detail dt{font-size:13px;color:var(--muted)}.product-detail dd{margin:8px 0;font-weight:600}
+@media print{.record-link{color:inherit;text-decoration:none}}
+.notification-link{color:inherit;text-decoration:none;border-radius:8px;cursor:pointer}
+.notification-link:hover{background:#faf3f4}
+.notification-link:focus-visible{outline:2px solid var(--green2);outline-offset:3px}
+.record-focus{background:#fff4df;outline:2px solid #c88c3b;outline-offset:-2px;scroll-margin-top:110px}
 .notification-bell .icon-btn{position:relative;cursor:pointer}
 .bell-count{position:absolute;top:-4px;right:-4px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:#d9622b;color:#fff;font-size:10px;font-weight:800;display:grid;place-items:center;line-height:1}
 .bell-panel{position:absolute;right:0;top:calc(100% + 8px);width:min(380px,calc(100vw - 24px));background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 16px 40px #26222330;z-index:50;overflow:hidden}

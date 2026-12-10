@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { Bell, CheckCheck } from "lucide-react";
 import { api } from "./api";
 
-type Item = { id: number; title: string; message: string; link?: string | null; readAt?: string | null; createdAt: string };
+type Item = { id: number; title: string; message: string; link?: string | null; readAt?: string | null; createdAt: string; decisionBy?: string | null; decidedAt?: string | null };
 type Feed = { unread: number; pendingApprovals: number; items: Item[] };
 
 const since = (createdAt: string) => {
@@ -86,7 +86,7 @@ export function NotificationBell({ onPending }: { onPending: (count: number) => 
             {feed?.items.length ? feed.items.map((item) => (
               <button type="button" key={item.id} className={item.readAt ? "" : "unread"} onClick={() => openItem(item)}>
                 <i aria-hidden="true" />
-                <span><b>{item.title}</b><small>{item.message}</small><em>{since(item.createdAt)}</em></span>
+                <span><b>{item.title}</b><small>{item.message}</small>{!item.link && <small>İlgili kayıt bulunamadı veya erişim yetkiniz yok.</small>}{item.decidedAt && <small>Karar veren: {item.decisionBy || "Kayıtlı değil"} · {new Intl.DateTimeFormat("tr-TR",{dateStyle:"medium",timeStyle:"short",timeZone:"Europe/Istanbul"}).format(new Date(item.decidedAt.replace(" ","T")+"Z"))}</small>}<em>{since(item.createdAt)}</em></span>
               </button>
             )) : !error&&<p>Henüz bildirim yok.</p>}
           </div>

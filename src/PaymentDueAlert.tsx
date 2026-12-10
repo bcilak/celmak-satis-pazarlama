@@ -16,13 +16,17 @@ export function PaymentDueAlert({user}:{user:User}) {
   useEffect(()=>{
     if(!allowed)return;
     let active=true;
-    const load=()=>api<Feed>("/payment-alerts").then(data=>{if(active){setFeed(data);setError(false);}}).catch(()=>{if(active)setError(true);});
+    let pending:AbortController|null=null;
+    const load=()=>{
+      pending?.abort();const controller=new AbortController();pending=controller;
+      return api<Feed>("/payment-alerts",{signal:controller.signal}).then(data=>{if(active&&!controller.signal.aborted){setFeed(data);setError(false);}}).catch(()=>{if(active&&!controller.signal.aborted)setError(true);});
+    };
     void load();
     const tick=setInterval(()=>{if(document.visibilityState==="visible")void load();},30000);
     const visible=()=>{if(document.visibilityState==="visible")void load();};
     window.addEventListener("focus",visible);
     document.addEventListener("visibilitychange",visible);
-    return ()=>{active=false;clearInterval(tick);window.removeEventListener("focus",visible);document.removeEventListener("visibilitychange",visible);};
+    return ()=>{active=false;pending?.abort();clearInterval(tick);window.removeEventListener("focus",visible);document.removeEventListener("visibilitychange",visible);};
   },[allowed,pathname,retry]);
   useEffect(()=>{
     if(!allowed)return;

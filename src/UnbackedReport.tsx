@@ -1,3 +1,4 @@
+import {RecordLink} from "./RecordLink";
 import { useRemoteResource } from "./useRemoteResource";
 import { ListLoadStatus } from "./ListLoadStatus";
 import { matchesWords } from "./search";
@@ -5,7 +6,7 @@ import { downloadCsv } from "./csv";
 import { Fragment, useState } from "react";
 import { NavLink } from "react-router-dom";
 import { ChevronRight, Search, TriangleAlert } from "lucide-react";
-import { customerTagLabels, money, paymentMethodLabels } from "./types";
+import { customerTagLabels, money, paymentMethodLabels, type User } from "./types";
 
 type Row = {
   id: number; code: string; name: string; city?: string | null; phone?: string | null; tags: string; balance: number; lastOrderDate?: string | null;
@@ -31,7 +32,8 @@ export function ReportTabs() {
  * Evraksız alacaklar: borcu olup karşılığında çek/senet teslim alınmamış veya ödemesi gelmemiş cariler.
  * Borç; vadeli havale, teslim alınmamış (planlı) çek/senet ve hiç planı olmayan açık cari olarak ayrılır.
  */
-export function UnbackedReport() {
+export function UnbackedReport({user}:{user:User}) {
+  const can=(permission:string)=>user.role==="ADMIN"||user.permissions?.includes(permission);
   const {data,error,loading,reload}=useRemoteResource<Report>("/reports/unbacked");
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"ALL" | "OVERDUE" | "UNPLANNED" | "INSTRUMENTS" | "TRANSFERS">("ALL");
@@ -74,7 +76,7 @@ export function UnbackedReport() {
               {rows.map((r) => (
                 <Fragment key={r.id}>
                   <tr className={r.overdue > 0.009 ? "overdue-row" : ""} onClick={() => setOpenId(openId === r.id ? null : r.id)}>
-                    <td><b>{r.name}</b><small>{[r.code, r.city, (r.tags || "").split(",").map((x) => customerTagLabels[x] || x).join(", "), r.lastOrderDate ? `son sipariş ${dateText(r.lastOrderDate)}` : ""].filter(Boolean).join(" · ")}</small></td>
+                    <td><b><RecordLink kind="customer" id={r.id}>{r.name}</RecordLink></b><small>{[r.code, r.city, (r.tags || "").split(",").map((x) => customerTagLabels[x] || x).join(", "), r.lastOrderDate ? `son sipariş ${dateText(r.lastOrderDate)}` : ""].filter(Boolean).join(" · ")}</small></td>
                     <td className="num"><b>{money(r.balance)}</b></td>
                     <td className="num">{r.unplanned > 0.009 ? <span className="danger-text">{money(r.unplanned)}</span> : "—"}</td>
                     <td className="num">{r.pendingInstruments > 0.009 ? money(r.pendingInstruments) : "—"}</td>
@@ -97,9 +99,9 @@ export function UnbackedReport() {
                           </div>
                         ) : <p className="info-note">Bu borca bağlı vade veya evrak yok: tamamı açık cari. Bayiyle ödeme planı veya çek/senet konuşulmalı.</p>}
                         <div className="head-actions">
-                          <NavLink className="mini-btn" to={`/musteriler/${r.id}`}>Cari kartı <ChevronRight /></NavLink>
-                          <NavLink className="mini-btn" to={`/tahsilatlar?customerId=${r.id}`}>Tahsilat gir <ChevronRight /></NavLink>
-                          <NavLink className="mini-btn" to={`/kiymetli-evrak?ara=${encodeURIComponent(r.name)}`}>Çek / senetleri <ChevronRight /></NavLink>
+                          {can("CUSTOMERS")&&<NavLink className="mini-btn" to={`/musteriler/${r.id}`}>Cari kartı <ChevronRight /></NavLink>}
+                          {can("RECEIPTS")&&<NavLink className="mini-btn" to={`/tahsilatlar?customerId=${r.id}`}>Tahsilat gir <ChevronRight /></NavLink>}
+                          {can("INSTRUMENTS")&&<NavLink className="mini-btn" to={`/kiymetli-evrak?ara=${encodeURIComponent(r.name)}`}>Çek / senetleri <ChevronRight /></NavLink>}
                         </div>
                       </td>
                     </tr>
