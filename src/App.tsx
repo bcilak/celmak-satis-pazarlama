@@ -1530,6 +1530,7 @@ function CatalogPager({page,total,pageSize,onChange,label="ürün"}:{page:number
 const partCategoryLabels:Record<string,string>={STANDARD:"Standart parça",READY:"Hazır parça",SEMI_FINISHED:"Yarı mamul",OTHER:"Diğer parça"};
 function SpareParts({user}:{user:User}) {
   const [products,setProducts]=useState<Product[]>([]);
+  const [loading,setLoading]=useState(true);
   const [orders,setOrders]=useState<Sale[]>([]);
   const [search,setSearch]=useState("");
   const [page,setPage]=useState(1);
@@ -1538,8 +1539,18 @@ function SpareParts({user}:{user:User}) {
   const [busy,setBusy]=useState(false);
   const [showForm,setShowForm]=useState(false);
   const [part,setPart]=useState({code:"",name:"",partCategory:"STANDARD",unit:"Adet",unitPrice:0,vatRate:20,stockQuantity:0});
-  const load=useCallback(()=>Promise.all([api<Product[]>("/products"),api<Sale[]>("/sales")]).then(([p,s])=>{setProducts(p.filter(x=>x.partCategory!=="MACHINE"));setOrders(s.filter(x=>x.orderKind==="SPARE_PART"));}),[]);
-  useEffect(()=>{load().catch(e=>setError(e.message));},[load]);
+  const load=useCallback(async()=>{
+    setLoading(true);setError("");
+    try {
+      const results=await Promise.allSettled([
+        api<Product[]>("/products").then(p=>setProducts(p.filter(x=>x.partCategory!=="MACHINE"))),
+        api<Sale[]>("/sales").then(s=>setOrders(s.filter(x=>x.orderKind==="SPARE_PART")))
+      ]);
+      const errors=results.flatMap(r=>r.status==="rejected"?[(r.reason as Error).message]:[]);
+      if(errors.length)setError(Array.from(new Set(errors)).join(" "));
+    } finally {setLoading(false);}
+  },[]);
+  useEffect(()=>{void Promise.resolve().then(load).catch(e=>setError(e.message));},[load]);
   const filteredProducts=products.filter(p=>(!category||p.partCategory===category)&&`${p.code} ${p.name}`.toLocaleLowerCase("tr").includes(search.trim().toLocaleLowerCase("tr")));
   const currentPage=Math.min(page,Math.max(1,Math.ceil(filteredProducts.length/10)));
   const visibleProducts=filteredProducts.slice((currentPage-1)*10,currentPage*10);
@@ -1548,12 +1559,13 @@ function SpareParts({user}:{user:User}) {
   const save=async(e:FormEvent)=>{e.preventDefault();setBusy(true);setError("");try{await api("/products/parts",{method:"POST",body:JSON.stringify(part)});setShowForm(false);setPart({...part,code:"",name:""});await load();}catch(e){setError((e as Error).message);}finally{setBusy(false);}};
   return <><PageHead eyebrow="PARÇA VE SİPARİŞ" title="Yedek Parçalar" description="Yedek parça siparişlerini onay beklemeden kaydedin ve sevkiyat akışında takip edin." action={canWrite?<NavLink className="primary-btn" to="/yedek-parcalar/yeni"><Plus/>Yeni parça siparişi</NavLink>:undefined}/>
     <div className="receipt-context general"><b>Parça kataloğu ve yerel kayıtlar</b><span>PDF katalogları makine ve aksam bazında kullanılabilir. Bayi/perakende fiyatları bilgi amaçlıdır; satış fiyatını siparişte KDV dahil elle girin.</span></div>
-    {error&&<div className="error-box">{error}</div>}
+    {error&&<div className="error-box">{error} <button type="button" className="mini-btn" disabled={loading} onClick={()=>void load()}>Tekrar dene</button></div>}
+    {loading&&<p role="status">Parça kataloğu ve siparişler yükleniyor…</p>}
     {user.role==="ADMIN"&&<PartsCatalogImport onImported={()=>load()}/>}
     <section className="panel"><PanelTitle title="Parça kataloğu"/>
       <div className="form-grid"><label className="field"><span>Parça ara</span><input value={search} onChange={e=>{setSearch(e.target.value);setPage(1);}} placeholder="Kod veya ad"/></label><label className="field"><span>Tür</span><select value={category} onChange={e=>{setCategory(e.target.value);setPage(1);}}><option value="">Tüm parçalar</option>{Object.entries(partCategoryLabels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>{canWrite&&<button className="mini-btn" onClick={()=>setShowForm(!showForm)}>Yerel parça ekle</button>}</div>
       {showForm&&<form onSubmit={save} className="form-grid">{(["code","name","unit"] as const).map(k=><label className="field" key={k}><span>{{code:"Parça kodu",name:"Parça adı",unit:"Birim"}[k]}</span><input required value={part[k]} onChange={e=>setPart({...part,[k]:e.target.value})}/></label>)}<label className="field"><span>Parça türü</span><select value={part.partCategory} onChange={e=>setPart({...part,partCategory:e.target.value})}>{Object.entries(partCategoryLabels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>{(["unitPrice","stockQuantity"] as const).map(k=><label className="field" key={k}><span>{{unitPrice:"Birim fiyat (TL)",stockQuantity:"Stok miktarı"}[k]}</span><input required type="number" min="0" step="0.01" value={part[k]} onChange={e=>setPart({...part,[k]:Number(e.target.value)})}/></label>)}<label className="field"><span>KDV (%)</span><select value={part.vatRate} onChange={e=>setPart({...part,vatRate:Number(e.target.value)})}>{VAT_RATES.map(rate=><option key={rate} value={rate}>%{rate}</option>)}</select></label><button className="primary-btn" disabled={busy}>{busy?"Kaydediliyor…":"Parçayı kaydet"}</button></form>}
-      <div className="table-wrap"><table><thead><tr><th>Kod / Parça</th><th>Tür</th><th>Stok</th><th>Katalog fiyatları · bilgi amaçlı</th></tr></thead><tbody>{visibleProducts.map(p=><tr key={p.id}><td><b><RecordLink kind="product" id={p.id}>{p.name}</RecordLink></b><small>{p.code}</small></td><td>{partCategoryLabels[p.partCategory]}</td><td>{p.stockTracking===0?"Stok takibi kapalı":`${p.stockQuantity} ${p.unit}`}</td><td><PartReferencePrices product={p}/></td></tr>)}{!filteredProducts.length&&<tr><td colSpan={4}>{products.length?"Aramanıza uygun parça bulunamadı.":"Henüz parça kaydı yok."}</td></tr>}</tbody></table></div>
+      <div className="table-wrap"><table><thead><tr><th>Kod / Parça</th><th>Tür</th><th>Stok</th><th>Katalog fiyatları · bilgi amaçlı</th></tr></thead><tbody>{visibleProducts.map(p=><tr key={p.id}><td><b><RecordLink kind="product" id={p.id}>{p.name}</RecordLink></b><small>{p.code}</small></td><td>{partCategoryLabels[p.partCategory]}</td><td>{p.stockTracking===0?"Stok takibi kapalı":`${p.stockQuantity} ${p.unit}`}</td><td><PartReferencePrices product={p}/></td></tr>)}{!loading&&!error&&!filteredProducts.length&&<tr><td colSpan={4}>{products.length?"Aramanıza uygun parça bulunamadı.":"Henüz parça kaydı yok."}</td></tr>}</tbody></table></div>
       <CatalogPager page={currentPage} total={filteredProducts.length} pageSize={10} onChange={setPage}/>
     </section><section className="panel"><PanelTitle title="Carilerin yedek parça siparişleri"/><SaleTable user={user} sales={orders} action={canWrite?submit:undefined}/></section></>;
 }

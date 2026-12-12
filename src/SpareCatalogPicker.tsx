@@ -4,10 +4,22 @@ import {matchesWords} from './search';
 import {money,type Product} from './types';
 
 type Entry={id:number;productId:number;code:string;name:string;unit:string;model:string;section:string;position:string;assemblyQuantity:number|null;dealerPrice:number|null;retailPrice:number|null;source:string;page:number;warning:string|null;sourceName?:string};
+type PriceReference={dealer:number|null;retail:number|null;source:string;page:number;warning?:string|null};
+function ReferencePrices({references}:{references:PriceReference[]}){
+ const groups=new Map<string,{dealer:number|null;retail:number|null;sources:Map<string,Set<number>>;warnings:Set<string>}>();
+ for(const r of references){
+  const key=JSON.stringify([r.dealer,r.retail]);
+  let group=groups.get(key);
+  if(!group){group={dealer:r.dealer,retail:r.retail,sources:new Map(),warnings:new Set()};groups.set(key,group);}
+  const pages=group.sources.get(r.source)||new Set<number>();pages.add(r.page);group.sources.set(r.source,pages);
+  if(r.warning)group.warnings.add(r.warning);
+ }
+ return <>{groups.size>1&&<small className="catalog-warning">Kataloglarda farklı referans fiyatları var.</small>}{Array.from(groups,([key,g])=><small key={key}>Bayi: {g.dealer===null?'Belirtilmedi':money(g.dealer)} · Perakende: {g.retail===null?'Belirtilmedi':money(g.retail)}<br/>{Array.from(g.sources,([source,pages])=>`${source} · PDF s.${Array.from(pages).sort((a,b)=>a-b).join(', ')}`).join(' / ')}{g.warnings.size>0&&<><br/>{Array.from(g.warnings).join(' · ')}</>}</small>)}</>;
+}
 export function PartReferencePrices({product}:{product:Product}){
- let refs:{dealer:number|null;retail:number|null;source:string;page:number;warning:string|null}[]=[];
+ let refs:PriceReference[]=[];
  try{refs=JSON.parse(product.catalogReferences||'[]');}catch{/* Older product records have no references. */}
- return <div className="part-reference-prices">{refs.slice(0,2).map((r,i)=><small key={i}>Bayi: {r.dealer===null?'Belirtilmedi':money(r.dealer)} · Perakende: {r.retail===null?'Belirtilmedi':money(r.retail)}<br/>{r.source} · PDF s.{r.page}{r.warning?` · ${r.warning}`:''}</small>)}<small>Satış fiyatı siparişte elle girilir.</small>{refs.length>2&&<details><summary>Tüm katalog kayıtları ({refs.length})</summary>{refs.slice(2).map((r,i)=><small key={i}>Bayi: {r.dealer===null?"Belirtilmedi":money(r.dealer)} · Perakende: {r.retail===null?"Belirtilmedi":money(r.retail)} · {r.source}, PDF s.{r.page}{r.warning?` · ${r.warning}`:""}</small>)}</details>}</div>;
+ return <div className="part-reference-prices"><ReferencePrices references={refs}/><small>Satış fiyatı siparişte elle girilir.</small></div>;
 }
 export function PartsCatalogImport({onImported}:{onImported:()=>void}){
  const [busy,setBusy]=useState(false),[message,setMessage]=useState('');
@@ -37,11 +49,10 @@ export function SpareCatalogPicker({products,onAdd}:{products:Product[];onAdd:(i
   {loading&&<p role="status">Parça kataloğu yükleniyor…</p>}{error&&<p role="alert" className="error-box">{error}</p>}
   <div className="product-picker">{choices.slice((current-1)*8,current*8).map(p=>{
    const refs=filtered.filter(e=>e.productId===p.id);
-   const warnings=Array.from(new Set(refs.flatMap(e=>(e.warning||"").split("; ").filter(Boolean))));
+   const sourceNames=Array.from(new Set(refs.map(e=>e.sourceName).filter(n=>n&&n!==p.name)));
    return <button type="button" key={p.id} onClick={()=>onAdd(p.id)}><span><b>{p.name}</b><small>{p.code} · {p.unit}</small>{p.entry&&<small>{p.entry.model} · {p.entry.section}</small>}
-    {refs.slice(0,3).map(e=><small key={e.id}>{e.sourceName&&e.sourceName!==p.name?`Katalog adı: ${e.sourceName} · `:""}Bayi: {e.dealerPrice===null?'Belirtilmedi':money(e.dealerPrice)} · Perakende: {e.retailPrice===null?'Belirtilmedi':money(e.retailPrice)} · {e.source}, PDF s.{e.page}</small>)}
-    {warnings.length>0&&<small className="catalog-warning">{warnings.join(" · ")}</small>}
-    {refs.length>3&&<small>{refs.length} katalog konumu var; ortak parça.</small>}
+    {sourceNames.length>0&&<small>Katalog adları: {sourceNames.join(' · ')}</small>}
+    <ReferencePrices references={refs.map(e=>({dealer:e.dealerPrice,retail:e.retailPrice,source:e.source,page:e.page,warning:e.warning}))}/>
     {!p.entry&&<small>Yerel parça kaydı</small>}</span><strong>Ekle<small>Satış fiyatını elle gir</small></strong></button>;
   })}</div>
   {!loading&&!error&&!choices.length&&<p>Uygun parça bulunamadı. Makine/aksam seçimini temizleyin veya katalog aktarımını kontrol edin.</p>}
