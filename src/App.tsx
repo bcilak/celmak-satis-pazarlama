@@ -1,3 +1,5 @@
+import {ApprovalHistory} from "./ApprovalHistory";
+import {SaleApprovalActions} from "./SaleApprovalActions";
 import {SaleResponsibility} from "./SaleResponsibility";
 import {ShipmentDetailsEditor} from "./ShipmentDetailsEditor";
 import {orderKindLabels} from "./businessFilters";
@@ -14,7 +16,6 @@ import { RecordLink, RecordNavigationProvider } from "./RecordLink";
 import { recordLink } from "./recordLinks";
 import { OrderSortSelect } from "./OrderSortSelect";
 import { defaultOrderSort, readOrderSort, sortOrders, orderDateRange, orderSortHints } from "./orderSorting";
-import { scopeNavigationHref } from "./scopeNavigation";
 import { filterShipments } from "./shipmentFilters";
 import { prepareOrderCopy } from "./orderCopy";
 import { SavedViews } from "./SavedViews";
@@ -99,6 +100,7 @@ import { LegacyPeriod } from "./LegacyPeriod";
 import { OpeningBalanceImport } from "./OpeningBalanceImport";
 import { ForcedPasswordChange, PasswordChangeForm, TemporaryPasswordForm, UserForm } from "./UserManagement";
 import {
+  MachineReport,
   CustomerNoteEditor,
   MoneyInput,
   SaleAmendPanel,
@@ -321,7 +323,6 @@ function App() {
         </div>
       </aside>
       <main>
-        {sessionStorage.getItem("celmak-data-scope")&&sessionStorage.getItem("celmak-data-scope")!=="REAL"&&<p className="info-note" role="status">{sessionStorage.getItem("celmak-data-scope")==="TEST"?"Test verileri görüntüleniyor. Tutarlar gerçek hesaplara ait değildir.":"Tüm veriler görüntüleniyor. Toplamlara test carileri dahildir."}</p>}
         <header className="topbar">
           <button
             className="icon-btn mobile-menu"
@@ -334,13 +335,6 @@ function App() {
           <div className="top-context"><span className="top-brand-label">ÇELMAK · KURUMSAL PORTAL</span><b>Satış ve Operasyon Yönetimi</b></div>
           <div className="top-actions">
             <GlobalSearch user={session.currentUser}/>
-            <label className="field"><span>Veri kapsamı</span><select aria-label="Veri kapsamı" value={sessionStorage.getItem("celmak-data-scope")||"REAL"} onChange={e=>{
-              const scopeChange=new CustomEvent("celmak-before-scope-change",{cancelable:true,detail:{allow:[] as (()=>void)[]}});
-              if(!window.dispatchEvent(scopeChange))return;
-              scopeChange.detail.allow.forEach(allow=>allow());
-              sessionStorage.setItem("celmak-data-scope",e.target.value);
-              window.location.assign(scopeNavigationHref(window.location.href));
-            }}><option value="REAL">Gerçek cariler</option><option value="TEST">Test carileri</option><option value="ALL">Tüm cariler (test dahil)</option></select></label>
             <NotificationBell onPending={setPendingApprovals} />
             <div className="user-select">
               <div className="avatar">
@@ -390,6 +384,7 @@ function App() {
             <Route path="/satislar/:id" element={guard("SALES",<SaleDetail user={session.currentUser} />)} />
             <Route path="/satislar/:id/yazdir" element={guard("SALES",<SalePrint />)} />
             <Route path="/raporlar" element={guard("SALES",<ProductSalesReport />)} />
+            <Route path="/raporlar/bayi-model" element={guard("SALES",<MachineReport />)} />
             <Route path="/raporlar/evraksiz" element={guard("SALES",<UnbackedReport user={session.currentUser}/>)} />
             <Route path="/raporlar/supheli" element={guard("SALES",<DoubtfulReceivables user={session.currentUser}/>)} />
             <Route
@@ -740,7 +735,7 @@ function Customers({ user }: { user: User }) {
                   {isBuyer(c.tags)?(c.riskLimit > 0 && c.balance > c.riskLimit ? "Limit aşıldı" : "Risk normal"):"Tedarikçi hesabı"}
                 </span>
               </div>
-              <h3><RecordLink kind="customer" id={c.id}>{c.name}</RecordLink>{c.isTest ? " · Test carisi" : ""}{c.active===0 ? " · Pasif" : ""}{isBuyer(c.tags) && <UnbackedReceivableBadge balance={c.balance} />}</h3>
+              <h3><RecordLink kind="customer" id={c.id}>{c.name}</RecordLink>{c.active===0 ? " · Pasif" : ""}{isBuyer(c.tags) && <UnbackedReceivableBadge balance={c.balance} />}</h3>
               <div className="account-tags">{c.customerKind==="PERSON"&&<span>Şahıs</span>}{c.isForeign ? <span>Yurt dışı · {c.country||"Ülke belirtilmedi"}</span> : null}{(c.tags||"CUSTOMER").split(",").map(tag=><span key={tag}>{customerTagLabels[tag]||tag}</span>)}</div>
               <p>
                 {c.code}{c.city ? ` · ${[c.city, c.district].filter(Boolean).join(" / ")}` : ""}
@@ -1063,9 +1058,6 @@ function CustomerDetail({user}:{user:User}) {
     catch(error){if(request===shipmentRequest.current)setShipmentError(error instanceof Error?error.message:"Sevkiyat detayı yüklenemedi.");}
   };
   const navigate = useNavigate();
-  const [testChange,setTestChange]=useState<boolean|null>(null);
-  const [testSaving,setTestSaving]=useState(false);
-  const [testError,setTestError]=useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const [deleting, setDeleting] = useState(false);
@@ -1106,11 +1098,11 @@ function CustomerDetail({user}:{user:User}) {
     <>
       <PageHead
         eyebrow={`${c.code} · ${c.codeSource === "EXTERNAL" ? c.externalSystem || "ERP" : "ÇELMAK"}`}
-        title={c.name+(c.isTest?" · Test carisi":"")+(c.active===0?" · Pasif":"")}
+        title={c.name+(c.active===0?" · Pasif":"")}
         description={`${[c.address, c.district, c.city].filter(Boolean).join(", ") || "Adres belirtilmedi"} · ${c.phone || "Telefon belirtilmedi"}`}
         action={
           <div className="head-actions">
-            {["ADMIN","SALES","ACCOUNTING","AUDITOR"].includes(user.role)&&<NavLink className="mini-btn" to={`/cari-hareketler?customerId=${c.id}&scope=${c.isTest?"TEST":"REAL"}`}>Hesap ve sevkiyat ekstresi</NavLink>}
+            {["ADMIN","SALES","ACCOUNTING","AUDITOR"].includes(user.role)&&<NavLink className="mini-btn" to={`/cari-hareketler?customerId=${c.id}&scope=REAL`}>Hesap ve sevkiyat ekstresi</NavLink>}
             {["ADMIN", "SALES", "ACCOUNTING"].includes(user.role) && c.active!==0 && (
               <NavLink className="mini-btn" to={`/musteriler/${c.id}/duzenle`}>
                 <Pencil />
@@ -1134,13 +1126,7 @@ function CustomerDetail({user}:{user:User}) {
           </div>
         }
       />
-      {["ADMIN","SALES","ACCOUNTING"].includes(user.role)&&<section className="panel">
-        <label><input type="checkbox" checked={Boolean(c.isTest)} disabled={testSaving||isResponsible(user)} onChange={e=>{setTestChange(e.target.checked);setTestError("");}}/> Test carisidir</label>
-        <p>Test carisinin geçmiş ve yeni işlemleri gerçek hesaplara ve raporlara dahil edilmez. Kayıtlar korunur.</p>
-        {c.active===0&&<p>Bu cari pasiftir. Geçmiş kayıtları görüntülenebilir; yeni işlem için kullanılamaz.</p>}
-        {testChange!==null&&<div role="alertdialog" aria-label="Test carisi durumu onayı"><p>{testChange?"Bu carinin tüm geçmiş ve yeni işlemleri gerçek hesaplardan çıkarılacak.":"Bu carinin tüm geçmiş ve yeni işlemleri gerçek hesaplara dahil edilecek."} Emin misiniz?</p><button className="mini-btn" disabled={testSaving} onClick={()=>setTestChange(null)}>Vazgeç</button><button className="primary-btn" disabled={testSaving} onClick={async()=>{setTestSaving(true);setTestError("");try{await api(`/customers/${id}/test-status`,{method:"PUT",body:JSON.stringify({isTest:testChange})});setTestChange(null);setDetailReload(x=>x+1);}catch(error){setTestError((error as Error).message);}finally{setTestSaving(false);}}}>{testSaving?"Kaydediliyor…":"Evet, uygula"}</button></div>}
-        {testError&&<p className="error-box" role="alert">{testError}</p>}
-      </section>}
+      {c.active===0&&<p className="info-note">Bu cari pasiftir. Geçmiş kayıtları görüntülenebilir; yeni işlem için kullanılamaz.</p>}
       {confirmDelete && (
         <section className="panel delete-confirm" role="alertdialog" aria-label="Cari silme onayı">
           <Trash2 />
@@ -1519,6 +1505,8 @@ function SaleDetail({user}:{user:User}){
     <SaleResponsibility saleId={s.id} canTransfer={user.role==="ADMIN"||(isResponsible(user)&&s.responsibleUserId===user.id)} onSaved={(text)=>{setMessage(text);load();}}/>
     <SaleAmendPanel data={data} canAmend={user.role==="ADMIN"||(isResponsible(user)&&s.responsibleUserId===user.id)} onDone={(text)=>{setMessage(text);load();}}/>
     <SaleReturnPanel data={data} canReturn={user.role==="ADMIN"||(isResponsible(user)&&s.responsibleUserId===user.id)} onDone={(text)=>{setMessage(text);load();}}/>
+    <ApprovalHistory items={data.approvalHistory||[]}/>
+    <SaleApprovalActions key={s.id} saleId={s.id} user={user} onDone={text=>{setMessage(text);load();}}/>
   </>;
 }
 
@@ -1756,7 +1744,7 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
     setCustomBusy(true);
     setError("");
     try {
-      const product = await api<Product>("/products/custom", { method: "POST", body: JSON.stringify({ name: customName.trim(), unit:customUnit.trim()||"Adet", orderKind, vatRate: customVat }) });
+      const product = await api<Product>("/products/custom", { method: "POST", body: JSON.stringify({ name: customName.trim(), unit:customUnit.trim()||"Adet", orderKind, vatRate: customVat, productGroup:orderKind==="MACHINE"?activeProductGroup||undefined:undefined, productSubgroup:orderKind==="MACHINE"?activeProductSubgroup||undefined:undefined }) });
       setProducts((current) => [...current, product]);
       if (!lines.length) setPaymentSchedule((current) => [{ ...current[0], amount: 0 }]);
       setLines((current) => [...current, { productId: product.id, quantity: 1, unitPrice: 0, vatRate: customVat }]);
@@ -2047,6 +2035,7 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
                   <button type="button" className="mini-btn" onClick={() => { setCustomOpen(true); setCustomName(productSearch); }}><Plus /> Katalogda olmayan ürün ekle</button>
                 ) : (
                   <div className="custom-product-form">
+                    {orderKind==="MACHINE"&&activeProductGroup&&<p className="info-note">Kategori: <b>{activeProductGroup}{activeProductSubgroup?` / ${activeProductSubgroup}`:""}</b>. Siparişe özel ürün bu kategoride saklanır.</p>}
                     <label className="field wide"><span>Ürün adı ve özellikleri</span><input autoFocus maxLength={180} value={customName} onChange={(e) => setCustomName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (customName.trim().length >= 3 && !customBusy) addCustomProduct(); } }} placeholder={orderKind === "MACHINE" ? "Örn. Römork 5 ton, 5 lastikli, damperli" : "Örn. Özel ölçü bıçak 45 cm"} /></label>
                     <label className="field"><span>Birim</span><input maxLength={20} value={customUnit} onChange={e=>setCustomUnit(e.target.value)} placeholder="Adet, kg, takım…"/></label>
                     <label className="field"><span>KDV</span><select value={customVat} onChange={(e) => setCustomVat(Number(e.target.value))}>{VAT_RATES.map((rate) => <option key={rate} value={rate}>%{rate}</option>)}</select></label>
@@ -2062,7 +2051,7 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
                       <span>
                         <b>{l.product.name}</b>
                         <small>
-                          {l.product.isCustom?"Katalog dışı · yalnızca bu siparişe özel":l.product.partCategory==="MACHINE"?`${l.product.manufacturerModel||"Model"} · ${l.product.productGroup}${l.product.productSubgroup?` / ${l.product.productSubgroup}`:""}`:`${l.product.code}${l.product.catalogModels?` · ${l.product.catalogModels}`:""}`}
+                          {l.product.isCustom?["Siparişe özel",l.product.productGroup,l.product.productSubgroup].filter(Boolean).join(" · "):l.product.partCategory==="MACHINE"?`${l.product.manufacturerModel||"Model"} · ${l.product.productGroup}${l.product.productSubgroup?` / ${l.product.productSubgroup}`:""}`:`${l.product.code}${l.product.catalogModels?` · ${l.product.catalogModels}`:""}`}
                         </small>
                       </span>
                       <label>
@@ -2560,7 +2549,7 @@ function Approvals({ user }: { user: User }) {
                       setReason({ ...reason, [a.id]: e.target.value })
                     }
                   />
-                  {user.role === "ADMIN" && (
+                  {a.canDecide && (
                     <div>
                       <button
                         className="reject-btn"
@@ -2593,6 +2582,7 @@ function Approvals({ user }: { user: User }) {
           <EmptyInline text={loading?"Onaylar yükleniyor…":error?"Onaylar alınamadı. Yeniden deneyin.":pending.length?"Aramanıza uygun bekleyen onay yok.":"Bekleyen onay bulunmuyor."} />
         )}
       </div>
+      <ApprovalHistory items={items.filter(a=>a.status!=="PENDING")}/>
     </>
   );
 }

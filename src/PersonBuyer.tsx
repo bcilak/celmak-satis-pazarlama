@@ -16,7 +16,7 @@ export function PersonBuyer({onSelect}:{onSelect:(customer:Customer)=>void}){
  async function save(){
   if(lock.current)return;lock.current=true;setBusy(true);setError('');setMatches([]);
   try{
-   const {id}=await api<{id:number}>('/sales/person-buyer',{method:'POST',body:JSON.stringify({name,phone,address,isTest:sessionStorage.getItem('celmak-data-scope')==='TEST'})});
+   const {id}=await api<{id:number}>('/sales/person-buyer',{method:'POST',body:JSON.stringify({name,phone,address,isTest:false})});
    const {customer}=await api<{customer:Customer}>(`/customers/${id}`);onSelect(customer);
   }catch(e){setError((e as Error).message);if(e instanceof ApiError&&e.status===409){const data=e.data as {matches?:unknown};if(Array.isArray(data?.matches))setMatches(data.matches.filter((row):row is {id:number;name:string;phone?:string;active:number}=>!!row&&typeof row==='object'&&typeof row.id==='number'&&typeof row.name==='string'&&typeof row.active==='number'));}}
   finally{lock.current=false;setBusy(false);}

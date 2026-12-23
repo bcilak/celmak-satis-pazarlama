@@ -243,6 +243,7 @@ function PrintFrame({ title, fileName, children, shipment = false }: { title: st
 }
 
 type SaleDoc = {
+  approvalHistory?:import('./ApprovalHistory').ApprovalHistoryEntry[];
   paymentSummary?:{recorded:boolean;balanceTry:number|null;outstandingTry:number|null;creditTry:number|null};
   sale: {
     id: number; number: string; status: string; note?: string; paymentMethod: string; shortfallAmount?: number; shortfallPolicy?: string | null; overpaymentAmount?: number; overpaymentPolicy?: string | null; cardInstallments?: number | null; orderKind?: "MACHINE" | "SPARE_PART";
@@ -420,7 +421,7 @@ export function MachineReport() {
   const [dealersOnly, setDealersOnly] = useState(true);
   const [tab, setTab] = useState<"models" | "dealers">("models");
   const dateError=!from||!to?"Başlangıç ve bitiş tarihini seçin.":from>to?"Başlangıç tarihi bitiş tarihinden sonra olamaz.":"";
-  const {data,error,loading,reload}=useRemoteResource<Report>(dateError?null:`/reports/machine-orders?from=${from}&to=${to}&includePending=${includePending}`);
+  const {data,error,loading,reload}=useRemoteResource<Report>(dateError?null:`/reports/machine-orders?orderKind=MACHINE&from=${from}&to=${to}&includePending=${includePending}`);
   const rows = useMemo(() => data?.rows || [], [data]);
   const ordersLink=(customerId?:number,productId?:number,productGroup?:string)=>reportOrdersLink({from,to,includePending,customerId,productId,productGroup});
   const net = (row: { quantity: number; returnedQuantity: number }) => row.quantity - row.returnedQuantity;

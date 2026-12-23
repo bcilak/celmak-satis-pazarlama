@@ -21,8 +21,8 @@ try{
  await assert.rejects(apiFile('/export'),/CSV/);await assert.rejects(api('/test'),/beklenmeyen/);
  globalThis.fetch=async()=>{throw new TypeError('offline');};await assert.rejects(api('/test'),/Sunucuya/);
  globalThis.sessionStorage={getItem:()=> 'TEST'};
- globalThis.fetch=async(url)=>{assert.equal(url,'/api/sales?scope=TEST');return Response.json([]);};await api('/sales');
- globalThis.fetch=async(url)=>{assert.equal(url,'/api/account-activity?scope=ALL');return Response.json([]);};await api('/account-activity?scope=ALL');
+ globalThis.fetch=async(url)=>{assert.equal(url,'/api/sales');return Response.json([]);};await api('/sales');
+ globalThis.fetch=async(url)=>{assert.equal(url,'/api/account-activity?scope=REAL');return Response.json([]);};await api('/account-activity?scope=ALL');
  globalThis.fetch=async(url)=>{assert.equal(url,'/api/customers/1/test-status');return Response.json({});};await api('/customers/1/test-status',{method:'PUT',body:'{}'});
  delete globalThis.sessionStorage;
  const cancelled=new DOMException('cancelled','AbortError');globalThis.fetch=async()=>{throw cancelled;};await assert.rejects(api('/test'),error=>error===cancelled);

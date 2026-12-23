@@ -9,8 +9,7 @@ async function request(path:string, options?:RequestInit):Promise<Response> {
   if(!options?.method || options.method === 'GET') {
     path=businessApiPath(path,typeof window==='undefined'?'':window.location?.search||'');
     const url=new URL(path,'http://local');
-    const scope=typeof sessionStorage==='undefined' ? 'REAL' : sessionStorage.getItem('celmak-data-scope')||'REAL';
-    if(scope!=='REAL'&&!url.searchParams.has('scope'))url.searchParams.set('scope',scope);
+    if(url.searchParams.has("scope"))url.searchParams.set("scope","REAL");
     path=url.pathname+url.search;
   }
   let response: Response

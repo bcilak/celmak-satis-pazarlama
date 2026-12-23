@@ -113,7 +113,7 @@ try{
  const oldBalance=(await req(admin,`/customers/${c.id}/ledger`)).customer.balance;
  d=await req(admin,`/sales/${open.id}/detail`);
  const revision=await req(admin,`/sales/${open.id}/amendments`,'POST',{amendmentDate:'2026-01-01',reason:'Review test',items:d.items.map(x=>({saleItemId:x.id,productId:x.productId,quantity:x.quantity,unitPrice:11,vatRate:x.vatRate}))},201);
- const ayse=await login('ayse@celmak.com');const queued=(await req(ayse,'/approvals')).find(x=>x.revisionRequestId===revision.revisionId);assert.ok(queued);
+ const ayse=await login('cigdem@celmak.com');const queued=(await req(ayse,'/approvals')).find(x=>x.revisionRequestId===revision.revisionId);assert.ok(queued);
  assert.equal((await req(admin,`/sales/${open.id}/detail`)).sale.grandTotal,10);
  await req(ayse,`/approvals/${queued.id}/decision`,'POST',{decision:'REJECTED',reason:'Do not apply'});
  assert.equal((await req(admin,`/sales/${open.id}/detail`)).sale.grandTotal,10);assert.equal((await req(admin,`/customers/${c.id}/ledger`)).customer.balance,oldBalance);

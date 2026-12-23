@@ -47,16 +47,10 @@ export function SpareCatalogPicker({products,onAdd}:{products:Product[];onAdd:(i
    <label className="field wide"><span>Parça kodu veya adı</span><input value={search} onChange={e=>{setSearch(e.target.value);setPage(1);}} placeholder="Örn. 3TB-M0201-001-50 veya ön kutu"/></label>
   </div>
   {loading&&<p role="status">Parça kataloğu yükleniyor…</p>}{error&&<p role="alert" className="error-box">{error}</p>}
-  <div className="product-picker">{choices.slice((current-1)*8,current*8).map(p=>{
-   const refs=filtered.filter(e=>e.productId===p.id);
-   const sourceNames=Array.from(new Set(refs.map(e=>e.sourceName).filter(n=>n&&n!==p.name)));
-   return <button type="button" key={p.id} onClick={()=>onAdd(p.id)}><span><b>{p.name}</b><small>{p.code} · {p.unit}</small>{p.entry&&<small>{p.entry.model} · {p.entry.section}</small>}
-    {sourceNames.length>0&&<small>Katalog adları: {sourceNames.join(' · ')}</small>}
-    <ReferencePrices references={refs.map(e=>({dealer:e.dealerPrice,retail:e.retailPrice,source:e.source,page:e.page,warning:e.warning}))}/>
-    {!p.entry&&<small>Yerel parça kaydı</small>}</span><strong>Ekle<small>Satış fiyatını elle gir</small></strong></button>;
-  })}</div>
+  <div className="product-picker">{choices.slice((current-1)*8,current*8).map(p=>(
+   <button type="button" key={p.id} onClick={()=>onAdd(p.id)}><span><b>{p.name}</b><small>{p.code} · {p.unit}</small>{p.entry&&<small>{p.entry.model} · {p.entry.section}</small>}</span><strong>Ekle</strong></button>
+  ))}</div>
   {!loading&&!error&&!choices.length&&<p>Uygun parça bulunamadı. Makine/aksam seçimini temizleyin veya katalog aktarımını kontrol edin.</p>}
   <div className="head-actions"><span>{choices.length} parça · {current} / {lastPage}</span><button type="button" className="mini-btn" disabled={current<=1} onClick={()=>setPage(current-1)}>Önceki parçalar</button><button type="button" className="mini-btn" disabled={current>=lastPage} onClick={()=>setPage(current+1)}>Sonraki parçalar</button></div>
-  <small>Katalog fiyatları TL referansıdır; KDV durumu belgede açıklanmamış olabilir. Satış tutarına otomatik uygulanmaz.</small>
  </div>;
 }

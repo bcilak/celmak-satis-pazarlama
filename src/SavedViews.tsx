@@ -9,10 +9,7 @@ import {
 export function SavedViews({ userId }: { userId: number }) {
   const { pathname } = useLocation();
   const [params, setParams] = useSearchParams();
-  const scope =
-    params.get("scope") ||
-    sessionStorage.getItem("celmak-data-scope") ||
-    "REAL";
+  const scope = "REAL";
   const storageKey = `celmak-views:${userId}:${pathname}:${scope}`;
   return (
     <ViewControls

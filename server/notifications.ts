@@ -1,3 +1,4 @@
+import {visibleNotificationSql} from "./realDataOnly.ts";
 import {permittedRecordTarget,type ResponsibilityScope} from "./responsibility.ts";
 import { db } from "./database.ts";
 import { recordLink } from "../src/recordLinks.ts";
@@ -31,7 +32,7 @@ export function notificationFeed(
 ) {
   const rows = db
     .prepare(
-      "SELECT * FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT ?",
+      `SELECT * FROM notifications n WHERE n.user_id=? AND ${visibleNotificationSql()} ORDER BY n.id DESC LIMIT ?`,
     )
     .all(userId, limit) as Notice[];
   return rows.map((n) => {

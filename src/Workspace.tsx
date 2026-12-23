@@ -35,13 +35,7 @@ const extraLabels: Record<string, string> = {
 };
 const label = (status: string) =>
   extraLabels[status] || statusLabels[status] || status;
-const scopes: Record<string, string> = {
-  REAL: "Gerçek cariler",
-  TEST: "Test carileri",
-  ALL: "Tüm cariler (test dahil)",
-};
-const scopeText = () =>
-  scopes[sessionStorage.getItem("celmak-data-scope") || "REAL"] || scopes.REAL;
+const scopeText = () => "Cari kayıtları";
 
 export function GlobalSearch({ user }: { user: User }) {
   const [open, setOpen] = useState(false),
@@ -270,7 +264,7 @@ export function GlobalSearch({ user }: { user: User }) {
                                 <b>{item.label}</b>
                                 <small>
                                   {item.description}
-                                  {item.isTest ? " · Test carisi" : ""}
+
                                 </small>
                               </span>
                               <span>
@@ -403,7 +397,7 @@ export function WorkCenter({ user }: { user: User }) {
                         <b>{item.label}</b>
                         <small>
                           {item.description}
-                          {item.isTest ? " · Test carisi" : ""}
+
                         </small>
                         {item.date && (
                           <small>

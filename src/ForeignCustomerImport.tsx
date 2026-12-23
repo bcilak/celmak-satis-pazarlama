@@ -17,7 +17,7 @@ export function ForeignCustomerImport({onImported}:{onImported:()=>void}) {
   return <section className="panel pad">
     <details><summary>Paylaşılan yurt dışı cari listesi · {foreignCustomers.length} firma</summary>
       <p className="info-note">Firmaları sıfır bakiyeyle ekler; eşleşen carilerin bakiyesini, geçmişini ve aktif/pasif durumunu korur. Tekrar çalıştırmak aynı firmaları yeniden oluşturmaz.</p>
-      <ul>{foreignCustomers.map(c=><li key={c.key}>{c.name} — {c.country||'Ülke belirtilmedi'}</li>)}</ul>
+      <p>Aktarılan firmalar aşağıdaki cari kartlarında görünür. Cari adına tıklayarak hesap, sipariş ve sevkiyat işlemlerine ulaşabilirsiniz.</p>
       <button type="button" className="mini-btn" disabled={busy} onClick={run}>{busy?'Aktarılıyor…':'Listedeki carileri ekle / eşleştir'}</button>
     </details>
     {message&&<p role="status">{message}</p>}{error&&<p className="error-box" role="alert">{error}</p>}

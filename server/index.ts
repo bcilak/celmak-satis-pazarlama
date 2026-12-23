@@ -1,3 +1,4 @@
+import {realDataOnly,visibleNotificationSql} from "./realDataOnly.ts";
 import {saleFinancialSummary} from "./saleFinancialSummary.ts";
 import {enforceResponsibility,isResponsible,canManageLinkedSale,permittedRecordTarget,responsibleOperation,responsibleCustomerSql,responsibleSaleSql} from "./responsibility.ts";
 import {marketScope,orderScope} from "./businessScope.ts";
@@ -528,6 +529,9 @@ app.use("/api", (req, res, next) => {
   next();
 });
 
+// Test fixtures may exercise historical classification; operational servers are always real-only.
+if(process.env.CELMAK_IN_PROCESS_TEST!=="true")app.use("/api",realDataOnly(db));
+
 // Kullanıcının kendi parolasını değiştirmesi (geçici parola sonrası zorunlu).
 app.post("/api/auth/change-password", (req, res) => {
   const parsed = z.object({ currentPassword: z.string().min(1), newPassword: passwordRule }).safeParse(req.body);
@@ -772,8 +776,8 @@ app.get("/api/session", (req, res) => {
 // kullanıcıya atanmış bekleyen onay sayısı (Onaylar menüsündeki rozet).
 app.get("/api/notifications", (req, res) => {
   const items = notificationFeed(req.user.id,30,req.user.permissions,req.user);
-  const unread = (db.prepare("SELECT COUNT(*) n FROM notifications WHERE user_id=? AND read_at IS NULL").get(req.user.id) as { n: number }).n;
-  const pendingApprovals = (db.prepare(`SELECT COUNT(*) n FROM approvals a JOIN sales s ON a.entity_type='SALE' AND s.id=a.entity_id JOIN customers c ON c.id=s.customer_id WHERE a.assigned_to=? AND a.status='PENDING' AND ${customerScope(req)}`).get(req.user.id) as { n: number }).n;
+  const unread = (db.prepare(`SELECT COUNT(*) n FROM notifications n WHERE n.user_id=? AND n.read_at IS NULL AND ${visibleNotificationSql()}`).get(req.user.id) as { n: number }).n;
+  const pendingApprovals = (db.prepare(`SELECT COUNT(*) n FROM approvals a JOIN sales s ON a.entity_type='SALE' AND s.id=a.entity_id JOIN customers c ON c.id=s.customer_id WHERE (a.assigned_to=? OR ${supervisesApprovals(req)?1:0}=1) AND a.status='PENDING' AND ${customerScope(req)}`).get(req.user.id) as { n: number }).n;
   res.json({ unread, pendingApprovals, items });
 });
 app.post("/api/notifications/read", (req, res) => {
@@ -955,7 +959,7 @@ app.get("/api/dashboard", (req, res) => {
     .prepare(
       `SELECT
     (SELECT ROUND(COALESCE(SUM(balance),0),2) FROM customers c WHERE c.active=1 AND c.balance>0.009 AND ${buyerCustomerSql()} AND ${customerScope(req)}) receivables,
-    (SELECT COUNT(*) FROM approvals a JOIN sales s ON a.entity_type='SALE' AND s.id=a.entity_id JOIN customers c ON c.id=s.customer_id WHERE a.status='PENDING' AND a.assigned_to=? AND ${customerScope(req)} AND ${orderScope(req)}) pendingApprovals,
+    (SELECT COUNT(*) FROM approvals a JOIN sales s ON a.entity_type='SALE' AND s.id=a.entity_id JOIN customers c ON c.id=s.customer_id WHERE a.status='PENDING' AND (a.assigned_to=? OR ${supervisesApprovals(req)?1:0}=1) AND ${customerScope(req)} AND ${orderScope(req)}) pendingApprovals,
     (SELECT COUNT(*) FROM sales s JOIN customers c ON c.id=s.customer_id WHERE s.status='PENDING_APPROVAL' AND ${customerScope(req)} AND ${orderScope(req)}) pendingSales,
     (SELECT ROUND(COALESCE(SUM(ROUND(grand_total*exchange_rate,2)),0),2) FROM sales s JOIN customers c ON c.id=s.customer_id WHERE s.status IN ('APPROVED','COMPLETED') AND ${customerScope(req)} AND ${orderScope(req)}) approvedSales`,
     )
@@ -1048,7 +1052,7 @@ function insertCustomer(input: CustomerInput, req: Request, source = "FORM") {
   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     )
     .run(
-      input.code || temporary,
+      input.codeSource === "AUTO" ? temporary : input.code!,
       input.name,
       input.taxNumber || null,
       input.phone || null,
@@ -1067,7 +1071,15 @@ function insertCustomer(input: CustomerInput, req: Request, source = "FORM") {
       input.isForeign ? input.country || null : "Türkiye",
     );
   const id = Number(inserted.lastInsertRowid);
-  const code = input.codeSource === "AUTO" ? `MUS-${String(id).padStart(6, "0")}` : input.code!;
+  // Imported/manual codes may already use a number unrelated to the row ID.
+  // The caller holds the write transaction; reserve an unused code without
+  // renumbering any existing customer or changing historical links.
+  let code = input.code!;
+  if (input.codeSource === "AUTO") {
+    let sequence = id;
+    const occupied = db.prepare("SELECT 1 FROM customers WHERE code=?");
+    do { code = `MUS-${String(sequence++).padStart(6, "0")}`; } while (occupied.get(code));
+  }
   if (input.codeSource === "AUTO") db.prepare("UPDATE customers SET code=? WHERE id=?").run(code, id);
   const addTag = db.prepare("INSERT INTO customer_tags (customer_id,tag) VALUES (?,?)");
   for (const tag of input.tags) addTag.run(id, tag);
@@ -2036,6 +2048,8 @@ app.post("/api/products/parts",allow("ADMIN","SALES"),(req,res)=>{
 const customProductSchema = z.object({
   name: z.string().trim().min(3).max(180),
   orderKind: z.enum(["MACHINE", "SPARE_PART"]),
+  productGroup: z.string().trim().min(1).max(160).optional(),
+  productSubgroup: z.string().trim().min(1).max(160).optional(),
   unit: z.string().trim().min(1).max(20).default("ADET"),
   vatRate: z.number().refine((rate) => [0, 10, 20].includes(rate), "KDV oranı %0, %10 veya %20 olmalıdır."),
 });
@@ -2043,15 +2057,21 @@ app.post("/api/products/custom", allow("ADMIN", "SALES"), (req, res) => {
   const parsed = customProductSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ message: "Ürün adı en az 3 karakter olmalıdır." });
   const p = parsed.data;
+  if(p.productSubgroup&&!p.productGroup)return res.status(400).json({message:"Alt kategori için önce kategori seçin."});
+  if(p.productGroup){
+    if(p.orderKind!=="MACHINE")return res.status(400).json({message:"Ana mamul kategorisi yedek parçaya atanamaz."});
+    const found=db.prepare("SELECT id FROM products WHERE active=1 AND is_custom=0 AND part_category='MACHINE' AND product_group=?"+(p.productSubgroup?" AND product_subgroup=?":"")+" LIMIT 1").get(p.productGroup,...(p.productSubgroup?[p.productSubgroup]:[]));
+    if(!found)return res.status(400).json({message:"Seçilen kategori veya alt kategori katalogda bulunamadı."});
+  }
   const partCategory = p.orderKind === "MACHINE" ? "MACHINE" : "OTHER";
   const product = transaction(() => {
-    const result = db.prepare(`INSERT INTO products (code,name,unit,unit_price,minimum_price,vat_rate,stock_quantity,part_category,inventory_source,manual_price,stock_tracking,is_custom)
-      VALUES (?,?,?,0,0,?,0,?,'LOCAL',1,0,1)`).run(`TMP-${randomUUID()}`, p.name, p.unit, p.vatRate, partCategory);
+    const result = db.prepare(`INSERT INTO products (code,name,unit,unit_price,minimum_price,vat_rate,stock_quantity,part_category,inventory_source,manual_price,stock_tracking,is_custom,product_group,product_subgroup)
+      VALUES (?,?,?,0,0,?,0,?,'LOCAL',1,0,1,?,?)`).run(`TMP-${randomUUID()}`, p.name, p.unit, p.vatRate, partCategory, p.productGroup||null, p.productSubgroup||null);
     const id = Number(result.lastInsertRowid);
     const code = `OZL-${String(id).padStart(6, "0")}`;
     db.prepare("UPDATE products SET code=? WHERE id=?").run(code, id);
     audit(req.user.id, "CUSTOM_PRODUCT_CREATED", "product", id, null, { ...p, code }, req.ip, req.correlationId);
-    return { id, code, name: p.name, unit: p.unit, unitPrice: 0, minimumPrice: 0, vatRate: p.vatRate, stockQuantity: 0, partCategory, inventorySource: "LOCAL", manualPrice: 1, stockTracking: 0, isCustom: 1 };
+    return { id, code, name: p.name, unit: p.unit, unitPrice: 0, minimumPrice: 0, vatRate: p.vatRate, stockQuantity: 0, partCategory, inventorySource: "LOCAL", manualPrice: 1, stockTracking: 0, isCustom: 1, productGroup:p.productGroup||null, productSubgroup:p.productSubgroup||null };
   });
   res.status(201).json(product);
 });
@@ -2166,7 +2186,8 @@ app.get("/api/sales/:id/detail", (req,res)=>{
     .map(({changesJson,paymentPlanJson,...rest})=>({...rest,changes:JSON.parse(changesJson),paymentPlan:paymentPlanJson?JSON.parse(paymentPlanJson):null}));
   const revisionRequests=db.prepare(`SELECT r.id,r.status,r.preview_json previewJson,r.created_at createdAt,a.reason decisionReason,u.name requestedBy FROM sale_revision_requests r JOIN users u ON u.id=r.requested_by LEFT JOIN approvals a ON a.revision_request_id=r.id WHERE r.sale_id=? ORDER BY r.id DESC`).all(id).map(({previewJson,...row})=>({...row,preview:JSON.parse(String(previewJson))}));
   sale.advanceAppliedTry=Number((Number(sale.advanceAmount)*Number(sale.exchangeRate)).toFixed(2));
-  res.json({sale,paymentSummary:saleFinancialSummary(db,id),items,schedule,shipments,returns,amendments,revisionRequests});
+  const approvalHistory=db.prepare(`SELECT a.id,a.status,a.reason,a.requested_at requestedAt,a.decided_at decidedAt,a.decided_by_name decidedBy,a.decided_by_email decidedByEmail,u.name assignedTo,CASE WHEN a.revision_request_id IS NULL THEN 'Sipariş' ELSE 'Revizyon' END kind FROM approvals a LEFT JOIN users u ON u.id=a.assigned_to WHERE a.entity_type='SALE' AND a.entity_id=? ORDER BY a.id DESC`).all(id);
+  res.json({sale,paymentSummary:saleFinancialSummary(db,id),items,schedule,shipments,returns,amendments,revisionRequests,approvalHistory});
 });
 
 // Onaylı sipariş revizyonu (ör. 10 tamburlu yerine 8 tamburlu + 2 silaj).
@@ -2954,18 +2975,22 @@ app.post("/api/sales/:id/submit", allow("SALES", "ADMIN"), (req, res) => {
   res.json({ message: "Satış yönetici onayına gönderildi." });
 });
 
+function supervisesApprovals(req: {user: {role:string;email?:string}}) {
+  return req.user.role === "ADMIN" && req.user.email?.trim().toLowerCase() === "cigdem@celmak.com";
+}
+
 app.get("/api/approvals", allow("ADMIN", "AUDITOR"), (req, res) => {
   const approvals = db
     .prepare(
-      `SELECT a.id, a.status, a.reason, a.requested_at requestedAt, a.revision_request_id revisionRequestId, rr.preview_json revisionPreviewJson,
+      `SELECT a.id, a.status, a.reason, a.requested_at requestedAt, a.requested_by requestedById, a.decided_at decidedAt,a.decided_by_name decidedBy,a.decided_by_email decidedByEmail,assigned.name assignedTo, a.revision_request_id revisionRequestId, rr.preview_json revisionPreviewJson,
     s.id saleId, s.number saleNumber, s.grand_total grandTotal, s.overpayment_amount overpaymentAmount, s.shortfall_amount shortfallAmount, s.shortfall_policy shortfallPolicy, s.currency, s.exchange_rate exchangeRate, s.payment_method paymentMethod,
     c.id customerId,c.name customerName, c.balance, c.risk_limit riskLimit, u.name requestedBy
     FROM approvals a LEFT JOIN sale_revision_requests rr ON rr.id=a.revision_request_id JOIN sales s ON a.entity_type='SALE' AND s.id=a.entity_id
-    JOIN customers c ON c.id=s.customer_id JOIN users u ON u.id=a.requested_by
-    WHERE ${customerScope(req)} AND ${orderScope(req)} AND a.assigned_to=? ORDER BY CASE a.status WHEN 'PENDING' THEN 0 ELSE 1 END, a.id DESC`,
+    JOIN customers c ON c.id=s.customer_id JOIN users u ON u.id=a.requested_by LEFT JOIN users assigned ON assigned.id=a.assigned_to
+    WHERE ${customerScope(req)} AND ${orderScope(req)} AND (a.assigned_to=? OR ${supervisesApprovals(req)?1:0}=1) ORDER BY CASE a.status WHEN 'PENDING' THEN 0 ELSE 1 END, a.id DESC`,
     )
     .all(req.user.id);
-  res.json(approvals.map(({revisionPreviewJson,...row})=>({...row,revision:revisionPreviewJson?JSON.parse(String(revisionPreviewJson)):null})));
+  res.json(approvals.map(({revisionPreviewJson,...row})=>({...row,canDecide:req.user.role==="ADMIN"&&row.requestedById!==req.user.id&&row.status==="PENDING",revision:revisionPreviewJson?JSON.parse(String(revisionPreviewJson)):null})));
 });
 
 const decisionSchema = z.object({
@@ -3001,7 +3026,7 @@ app.post("/api/approvals/:id/decision", allow("ADMIN"), (req, res) => {
         message:
           "Kendi oluşturduğunuz işlemi onaylayamazsınız. İşlem diğer yöneticiye yönlendirilmelidir.",
       });
-  if (approval.assigned_to !== req.user.id)
+  if (approval.assigned_to !== req.user.id && !supervisesApprovals(req))
     return res
       .status(403)
       .json({ message: "Bu onay başka bir yöneticiye atanmış." });
@@ -3020,7 +3045,8 @@ app.post("/api/approvals/:id/decision", allow("ADMIN"), (req, res) => {
           applySaleRevision(pending.sale_id,saleAmendmentSchema.parse(JSON.parse(pending.payload_json)),req,true);
         }
         db.prepare("UPDATE sale_revision_requests SET status=?,decided_at=CURRENT_TIMESTAMP WHERE id=? AND status='PENDING'").run(parsed.data.decision,pending.id);
-        db.prepare("UPDATE approvals SET status=?,reason=?,decided_at=CURRENT_TIMESTAMP,decided_by_name=? WHERE id=? AND status='PENDING'").run(parsed.data.decision,parsed.data.reason??null,req.user.name,approval.id);
+        const claimed = db.prepare("UPDATE approvals SET status=?,reason=?,decided_at=CURRENT_TIMESTAMP,decided_by_name=?,decided_by_user_id=?,decided_by_email=? WHERE id=? AND status='PENDING'").run(parsed.data.decision,parsed.data.reason??null,req.user.name,req.user.id,req.user.email,approval.id);
+        if(claimed.changes!==1) throw new Error("Bu onay daha önce sonuçlandırılmış.");
         notifyUser(approval.requested_by,"Sipariş revizyon kararı",`${saleCustomerName(pending.sale_id)}: ${parsed.data.decision === "APPROVED"?"Revizyon onaylandı ve uygulandı.":parsed.data.reason}`,`/satislar/${pending.sale_id}`,approval.id);
         audit(req.user.id,"SALE_REVISION_DECIDED","sale",pending.sale_id,null,{revisionId:pending.id,decision:parsed.data.decision,reason:parsed.data.reason},req.ip,req.correlationId);
       });
@@ -3039,9 +3065,10 @@ app.post("/api/approvals/:id/decision", allow("ADMIN"), (req, res) => {
         ? "REJECTED"
         : "REVISION_REQUESTED";
   transaction(() => {
-    db.prepare(
-      "UPDATE approvals SET status=?, reason=?, decided_at=CURRENT_TIMESTAMP,decided_by_name=? WHERE id=? AND status='PENDING'",
-    ).run(parsed.data.decision, parsed.data.reason ?? null, req.user.name, approval.id);
+    const claimed = db.prepare(
+      "UPDATE approvals SET status=?, reason=?, decided_at=CURRENT_TIMESTAMP,decided_by_name=?,decided_by_user_id=?,decided_by_email=? WHERE id=? AND status='PENDING'",
+    ).run(parsed.data.decision, parsed.data.reason ?? null, req.user.name, req.user.id, req.user.email, approval.id);
+    if(claimed.changes!==1) throw new Error("Bu onay daha önce sonuçlandırılmış.");
     db.prepare(
       "UPDATE sales SET status=?, approved_at=CASE WHEN ?='APPROVED' THEN CURRENT_TIMESTAMP ELSE approved_at END WHERE id=?",
     ).run(saleStatus, saleStatus, approval.entity_id);

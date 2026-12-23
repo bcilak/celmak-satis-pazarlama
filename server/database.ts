@@ -405,6 +405,8 @@ export function migrate() {
   // Snapshot identity for new audit events without rewriting immutable historical rows.
   addColumn('notifications', 'approval_id', 'INTEGER REFERENCES approvals(id)')
   addColumn('approvals', 'decided_by_name', 'TEXT')
+  addColumn('approvals', 'decided_by_user_id', 'INTEGER REFERENCES users(id)')
+  addColumn('approvals', 'decided_by_email', 'TEXT')
   addColumn('audit_logs', 'actor_name', 'TEXT')
   addColumn('audit_logs', 'actor_email', 'TEXT')
   db.exec('CREATE INDEX IF NOT EXISTS account_transactions_reversal_idx ON account_transactions(reversal_of_id)')
@@ -633,10 +635,21 @@ function addColumn(table: string, column: string, definition: string) {
   if (!columns.some(item => item.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`)
 }
 
+export function renameAdminEmail() {
+  transaction(() => {
+    const previous=db.prepare("SELECT id FROM users WHERE lower(trim(email))='ayse@celmak.com'").get() as {id:number}|undefined;
+    if(!previous)return;
+    const existing=db.prepare("SELECT id FROM users WHERE lower(trim(email))='cigdem@celmak.com'").get() as {id:number}|undefined;
+    if(existing&&existing.id!==previous.id)throw new Error('E-posta değiştirilemedi: cigdem@celmak.com başka bir hesaba ait. Hesaplar birleştirilmedi.');
+    db.prepare("UPDATE users SET email='cigdem@celmak.com' WHERE id=?").run(previous.id);
+  });
+}
+
 export function seed() {
+  renameAdminEmail();
   const count = Number((db.prepare('SELECT COUNT(*) AS count FROM users').get() as { count: number }).count)
   if(count===0 && process.env.NODE_ENV==='production' && (!process.env.BOOTSTRAP_PASSWORD || process.env.BOOTSTRAP_PASSWORD.length<12)) throw new Error('İlk üretim kurulumu için en az 12 karakter BOOTSTRAP_PASSWORD tanımlanmalıdır.')
-  db.prepare("INSERT OR IGNORE INTO users (id,name,role,email,active) VALUES (5,'Ayşe Arslan','ADMIN','ayse@celmak.com',1)").run()
+  db.prepare("INSERT OR IGNORE INTO users (id,name,role,email,active) VALUES (5,'Ayşe Arslan','ADMIN','cigdem@celmak.com',1)").run()
   db.prepare('INSERT OR IGNORE INTO system_settings (key,value) VALUES (?,?)').run('inventory.source', 'LOCAL')
   db.prepare('INSERT OR IGNORE INTO system_settings (key,value) VALUES (?,?)').run('customer.codeMode', 'AUTO')
   db.prepare('INSERT OR IGNORE INTO system_settings (key,value) VALUES (?,?)').run('edocument.provider', 'NOT_CONFIGURED')

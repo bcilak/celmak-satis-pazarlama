@@ -85,6 +85,7 @@ export type Sale = {
   createdBy: string;
 };
 export type Approval = {
+  canDecide:boolean;assignedTo?:string;decidedBy?:string;decidedByEmail?:string;decidedAt?:string;
   shortfallAmount?: number;
   shortfallPolicy?: string | null;
   overpaymentAmount?: number;

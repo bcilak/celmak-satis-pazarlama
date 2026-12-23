@@ -23,9 +23,10 @@ export function ReportTabs() {
   const [params]=useSearchParams();
   return (
     <nav className="report-tabs" aria-label="Raporlar">
+        <NavLink to="/raporlar/bayi-model?orderKind=MACHINE">Bayi / model raporu</NavLink>
       <NavLink end className={({isActive})=>isActive&&params.get("orderKind")!=="SPARE_PART"&&params.get("market")!=="FOREIGN"?"active":""} to="/raporlar?orderKind=ALL&market=ALL">Ürün / sipariş raporu</NavLink>
-      <NavLink className={({isActive})=>isActive&&params.get("orderKind")==="SPARE_PART"?"active":""} to="/raporlar?orderKind=SPARE_PART">Yedek parça raporu</NavLink>
-      <NavLink className={({isActive})=>isActive&&params.get("market")==="FOREIGN"?"active":""} to="/raporlar?market=FOREIGN">Yurt dışı raporu</NavLink>
+      <NavLink end className={({isActive})=>isActive&&params.get("orderKind")==="SPARE_PART"?"active":""} to="/raporlar?orderKind=SPARE_PART">Yedek parça raporu</NavLink>
+      <NavLink end className={({isActive})=>isActive&&params.get("market")==="FOREIGN"?"active":""} to="/raporlar?market=FOREIGN">Yurt dışı raporu</NavLink>
       <NavLink to="/raporlar/evraksiz">Evraksız alacaklar</NavLink>
       {params.get("orderKind")!=="SPARE_PART"&&<NavLink to="/raporlar/supheli">Şüpheli alacaklar</NavLink>}
     </nav>

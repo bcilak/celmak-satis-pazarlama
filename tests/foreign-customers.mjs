@@ -20,9 +20,19 @@ try{
  const existing=await call('/customers','POST',{name:'AGRIKORP'});
  assert.equal(existing.status,201);
  db.prepare('UPDATE customers SET balance=125 WHERE id=?').run(existing.data.id);
+ // A manual/ERP code can already occupy the code implied by the next row ID.
+ const nextId=Number(db.prepare("SELECT seq FROM sqlite_sequence WHERE name='customers'").get().seq)+1;
+ const reservedCode=`MUS-${String(nextId).padStart(6,'0')}`;
+ db.prepare('UPDATE customers SET code=? WHERE id=?').run(reservedCode,existing.data.id);
+
  const first=await call('/customers/foreign-catalog/import','POST');
  assert.equal(first.status,200,JSON.stringify(first.data));
  assert.equal(first.data.created.length,31);
+ assert.equal(db.prepare('SELECT code FROM customers WHERE id=?').get(existing.data.id).code,reservedCode);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM customers').get().n,db.prepare('SELECT COUNT(DISTINCT code) n FROM customers').get().n);
+ const importedCards=(await call('/customers?market=FOREIGN')).data;
+ assert.equal(importedCards.length,32);
+
  assert.equal(first.data.matched.length,1);
  assert.equal(first.data.skipped.length,0);
  const c=(await call(`/customers/${existing.data.id}`)).data.customer;

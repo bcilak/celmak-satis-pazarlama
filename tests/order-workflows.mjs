@@ -23,7 +23,8 @@ async function request(cookie,path,method='GET',body,expected=200){
  if(expected===400&&['OVERPAYMENT_CONFIRMATION_REQUIRED','SHORTFALL_CONFIRMATION_REQUIRED'].includes(result.code))expected=409;
  assert.equal(r.status,expected,`${method} ${path}: ${JSON.stringify(result)}`);
  if(path.endsWith('/amendments')&&method==='POST'&&expected===201){
-   const ayse=await login('ayse@celmak.com');
+   if(inProcess) db.prepare("UPDATE approvals SET assigned_to=2 WHERE revision_request_id=?").run(result.revisionId);
+   const ayse=await login('cigdem@celmak.com');
    const queue=await request(ayse,'/approvals');const approval=queue.find(x=>x.revisionRequestId===result.revisionId);assert.ok(approval);
    const salePath=path.replace('/amendments','/detail');
    const pending=await request(cookie,salePath);assert.equal(pending.sale.grandTotal,approval.revision.previousTotal,'Pending revision must not change order');
@@ -309,8 +310,13 @@ try {
  const adminUnreadItem=adminBell.items.find(n=>!n.readAt);assert.ok(adminUnreadItem);
  await request(sales,'/notifications/read','POST',{ids:[adminUnreadItem.id]});
  assert.equal((await request(admin,'/notifications')).unread,adminBell.unread,'Başkasının bildirimi işaretlenemez');
- const custom=await request(sales,'/products/custom','POST',{name:'Römork 5 ton, 5 lastikli',orderKind:'MACHINE',vatRate:10},201);
+ const custom=await request(sales,'/products/custom','POST',{name:'Römork 5 ton, 5 lastikli',orderKind:'MACHINE',vatRate:10,productGroup:'Römorklar',productSubgroup:'Tek Dingil Römorklar'},201);
  assert.match(custom.code,/^OZL-/);assert.equal(custom.isCustom,1);
+ assert.equal(custom.productGroup,'Römorklar');assert.equal(custom.productSubgroup,'Tek Dingil Römorklar');
+ await request(sales,'/products/custom','POST',{name:'Invalid group fixture',orderKind:'MACHINE',vatRate:10,productGroup:'Missing group'},400);
+ await request(sales,'/products/custom','POST',{name:'Invalid subgroup fixture',orderKind:'MACHINE',vatRate:10,productGroup:'Römorklar',productSubgroup:'Missing subgroup'},400);
+ await request(sales,'/products/custom','POST',{name:'Orphan subgroup fixture',orderKind:'MACHINE',vatRate:10,productSubgroup:'Tek Dingil Römorklar'},400);
+
  await request(sales,'/products/custom','POST',{name:'xy',orderKind:'MACHINE',vatRate:10},400);
  assert.ok(!(await request(sales,'/products')).some(p=>p.id===custom.id),'Katalog dışı ürün katalogda görünmemeli');
  const customBuyer=await request(sales,'/customers','POST',{name:'Özel Ürün Bayi',tags:['DEALER']},201);
@@ -322,6 +328,10 @@ try {
  assert.equal((await request(admin,'/notifications')).pendingApprovals,pendingBefore+1,'Bekleyen onay sayısı artmalı');
  await request(admin,`/approvals/${approval.id}/decision`,'POST',{decision:'APPROVED'});
  assert.equal((await request(admin,'/notifications')).pendingApprovals,pendingBefore);
+ const customReport=await request(admin,'/reports/machine-orders?from=2020-01-01&to=2099-12-31');
+ const customCategoryRow=customReport.rows.find(r=>r.productId===custom.id);
+ assert.equal(customCategoryRow.productGroup,'Römorklar');assert.equal(customCategoryRow.productSubgroup,'Tek Dingil Römorklar');
+
 
  // Evraksız (açık hesap) satış + peşinat: peşinat onayda cariden düşer, kalan iki vadeye bölünür.
  const termBuyer=await request(sales,'/customers','POST',{name:'Peşinatlı Açık Hesap Bayi',tags:['DEALER']},201);
