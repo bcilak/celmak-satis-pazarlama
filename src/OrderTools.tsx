@@ -251,6 +251,7 @@ function PrintFrame({ title, fileName, children, shipment = false }: { title: st
 }
 
 type SaleDoc = {
+  quoteConversion?:{reason?:string;actor:string;createdAt:string;changes:import("./quoteOrder").QuoteOrderChange[]}|null;
   exportFiles?:{id:number;number:string;title:string}[];
   approvalHistory?:import('./ApprovalHistory').ApprovalHistoryEntry[];
   paymentSummary?:{recorded:boolean;balanceTry:number|null;outstandingTry:number|null;creditTry:number|null};

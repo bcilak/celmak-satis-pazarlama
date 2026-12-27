@@ -873,7 +873,7 @@ function ensureSecurityAndLedger(){
   })
 }
 
-export function audit(actorId: number, action: string, entityType: string, entityId: string | number, oldValue: unknown, newValue: unknown, ip: string | undefined, correlationId: string, actorIdentity?:{name:string;email:string}) {
+export function audit(actorId: number|null, action: string, entityType: string, entityId: string | number, oldValue: unknown, newValue: unknown, ip: string | undefined, correlationId: string, actorIdentity?:{name:string;email:string}) {
   const context=changeContext.getStore();
   const actor=actorIdentity??db.prepare("SELECT name,email FROM users WHERE id=?").get(actorId) as {name:string;email:string}|undefined;
   db.prepare(`INSERT INTO audit_logs

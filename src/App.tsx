@@ -1,3 +1,4 @@
+import {prepareQuoteOrder,quoteOrderChanges} from './quoteOrder';
 import {SaleFormNameEditor} from "./SaleFormNameEditor";
 import {RecordChangeHistory} from "./RecordChangeHistory";
 import {OrderNextSteps} from './OrderNextSteps';
@@ -800,7 +801,7 @@ function Customers({ user }: { user: User }) {
             </article>
           ))}
         </div>
-        {!loading&&!error&&!shown.length&&<p className="info-note pad">{items.length?"Filtrelere uygun cari bulunamadı. Filtreleri temizleyerek tekrar deneyin.":"Henüz cari kaydı yok. Yeni cari düğmesiyle başlayabilirsiniz."}</p>}
+        {!loading&&!error&&!shown.length&&<p className="info-note pad">{items.length?"Filtrelere uygun cari bulunamadı. Filtreleri temizleyerek tekrar deneyin.":inactiveOnly?"Bu kapsamda pasif cari bulunmuyor. Aktif cariler sekmesinden mevcut kartları inceleyebilirsiniz.":"Bu kapsamda aktif cari bulunmuyor. Bölge ve filtreleri kontrol edin; arşivlenen kayıtlar için Pasif cariler sekmesini açın."}</p>}
         <CatalogPager label="cari" page={page} total={shown.length} pageSize={pageSize} onChange={value=>{const next=new URLSearchParams(customerParams);next.set("sayfa",String(value));setCustomerParams(next);}}/>
       </section>
     </>
@@ -1561,6 +1562,7 @@ function SaleDetail({user}:{user:User}){
     {s.isForeign&&["ADMIN","SALES"].includes(user.role)&&["APPROVED","COMPLETED"].includes(s.status)&&<p><NavLink className="mini-btn" to={`/ihracat-dosyalari/yeni?saleId=${s.id}&customerId=${s.customerId}&currency=${s.currency}&company=${s.company||'CELMAK'}`}>Bu siparişten ihracat dosyası hazırla</NavLink></p>}
     <p className="info-note">İşlem şirketi: {companies[s.company||"CELMAK"].name}{s.sourceQuoteId&&<> · Kaynak teklif: <NavLink to={`/teklifler/${s.sourceQuoteId}?revision=${s.sourceQuoteRevision}&company=${s.company}`}>{s.sourceQuoteNumber} / R{s.sourceQuoteRevision}</NavLink></>}</p>
     <div className="sale-detail-grid"><section className="panel"><PanelTitle title="Satılan ürünler"/><div className="table-wrap"><table><thead><tr><th>Ürün</th><th>Miktar</th><th>{noVat?"Birim fiyat":"Birim fiyat (KDV dahil)"}</th>{!noVat&&<th>KDV</th>}<th>Satır toplamı</th></tr></thead><tbody>{data.items.map(x=><tr key={x.id}><td><b><RecordLink kind="product" id={x.productId}>{x.name}</RecordLink></b><small>{[x.model,x.code].filter(Boolean).join(" · ")}</small><TrailerDetails raw={x.trailerConfigJson}/></td><td>{x.quantity} {x.unit}{x.shippedQuantity>0&&<small>{x.shippedQuantity} sevk edildi{x.returnedQuantity>0?` · ${x.returnedQuantity} iade`:""}</small>}</td><td>{money(x.lineTotal/x.quantity,s.currency)}</td>{!noVat&&<td>%{x.vatRate}</td>}<td className="amount">{money(x.lineTotal,s.currency)}</td></tr>)}</tbody></table></div></section><aside className="panel sale-financial-summary"><PanelTitle title="Finansal özet"/><p><span>{noVat?"Ürün toplamı":"Ara toplam (KDV hariç)"}</span><b>{money(s.subtotal,s.currency)}</b></p>{!noVat&&<p><span>KDV</span><b>{money(s.vatTotal,s.currency)}</b></p>}<p className="grand"><span>Genel toplam</span><b>{money(s.grandTotal,s.currency)}</b></p><p><span>Yeni peşinat</span><b>{money(s.downPayment,s.currency)}</b></p><p><span>Cari avansından mahsup</span><b>{money(s.advanceAmount,s.currency)}</b></p>{s.advanceAmount>0&&<p><span>TL bakiyeden kullanılan · kayıtlı kur {s.exchangeRate}</span><b>{money(s.advanceAppliedTry??s.advanceAmount*s.exchangeRate)}</b></p>}{data.returns.length>0&&<p><span>İade edilen</span><b>− {money(data.returns.reduce((sum,r)=>sum+r.grandTotal,0),s.currency)}</b></p>}<p><span>Sipariş notu</span><b>{s.note||"—"}</b></p><p><span>Ödeme şekli</span><b>{method}</b></p><p><span>{s.approvalRequired===0?"İşlem akışı":"Onay yetkilisi"}</span><b>{s.approvalRequired===0?"Onay gerektirmez · sipariş kaydında sabit":"Yönetici onayı · "+(s.approvalAssignee||"Belirlenmedi")}</b></p><Status value={s.status} label={s.status==="APPROVED"&&s.approvalRequired===0?"Kesinleşti":undefined}/></aside></div>
+    {data.quoteConversion&&<section className="panel pad"><h2>Tekliften siparişe geçiş kaydı</h2><p>{data.quoteConversion.actor} · {formatDate(data.quoteConversion.createdAt)}</p><p><strong>Gerekçe:</strong> {data.quoteConversion.reason||'Kaynak teklif korundu; varsa belirtilmemiş miktarlar tamamlandı.'}</p>{data.quoteConversion.changes.length>0?<div className="table-wrap"><table><thead><tr><th>Alan</th><th>Kaynak teklif</th><th>Sipariş oluşturulurken</th></tr></thead><tbody>{data.quoteConversion.changes.map((c,i)=><tr key={i}><td>{c.field}</td><td>{c.before}</td><td>{c.after}</td></tr>)}</tbody></table></div>:<p>Teklifteki ürünler, fiyatlar ve koşullar aynen aktarıldı.</p>}</section>}
     <OrderNextSteps data={data} user={user}/>
     {['ADMIN','SALES'].includes(user.role)&&(!isResponsible(user)||s.responsibleUserId===user.id)&&!['CANCELLED','REJECTED'].includes(s.status)&&<SaleFormNameEditor sale={s} onSaved={load}/>}
     <RecordChangeHistory path={`/sales/${id}`}/>
@@ -1655,6 +1657,8 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
   const sourceQuoteId=Number(searchParams.get('quoteId'))||0;
   const sourceQuoteRevision=Number(searchParams.get('quoteRevision'))||0;
   const [sourceOffer,setSourceOffer]=useState<import('./quoteTypes').QuoteDoc|null>(null);
+  const [sourceLoading,setSourceLoading]=useState(!!sourceQuoteId);
+  const [quoteConversionReason,setQuoteConversionReason]=useState('');
   const [approvalAssigneeId,setApprovalAssigneeId]=useState(0);
   const [savedApprovalRequired,setSavedApprovalRequired]=useState<number|null>(null);
   const [immediateShipment,setImmediateShipment]=useState(false);
@@ -1718,9 +1722,12 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
       setProducts(p);
       setConfig(conf);
       setAssignees(approvers);setApprovalAssigneeId(approvers[0]?.id||0);
-      if(sourceQuoteId)return api<import('./quoteTypes').QuoteDoc>(`/quotes/${sourceQuoteId}?revision=${sourceQuoteRevision||1}`,{signal:controller.signal}).then(d=>{
+      if(sourceQuoteId)return api<import('./quoteTypes').QuoteDoc>(`/quotes/${sourceQuoteId}`+(sourceQuoteRevision?'?revision='+sourceQuoteRevision:''),{signal:controller.signal}).then(d=>{
         if(controller.signal.aborted)return;
-        setSourceOffer(d);setIssuerCompany(d.quote.company);setCustomerId(d.quote.customer_id);setOrderMarket('FOREIGN');setOrderKind(d.payload.orderKind);setCurrency(d.payload.currency);setExchangeRate(d.payload.exchangeRate);setForeignTerms(d.payload.foreignPaymentTerms);setStoredLines([]);setAdvanceAmount(0);setDown(0);
+        if(editId||copyId)throw new Error('Teklif aktarımı, sipariş kopyalama ve düzenleme birlikte kullanılamaz.');
+        const prepared=prepareQuoteOrder(d,p.map(x=>x.id),istanbulToday());
+        if(!c.some(x=>x.id===prepared.customerId))throw new Error('Teklifin alıcısı aktif cari listesinde bulunamadı. Cari durumunu kontrol edin.');
+        setSourceOffer(d);setIssuerCompany(prepared.company);setCustomerId(prepared.customerId);setOrderMarket('FOREIGN');setOrderKind(prepared.orderKind);setCurrency(prepared.currency);setExchangeRate(prepared.exchangeRate);setForeignTerms(prepared.foreignPaymentTerms);setStoredLines(prepared.lines);setNote(prepared.note);setOrderDate(prepared.orderDate);setAdvanceAmount(0);setDown(0);setPayment('TERM');setQuoteConversionReason('');
       });
       if(editId||copyId) return api<{sale:{company?:Company;approvalRequired?:number;foreignPaymentTerms?:string|null;formName?:string|null;customerId:number;status:string;paymentMethod:string;cardInstallments?:number|null;downPayment:number;advanceAmount:number;currency:string;exchangeRate:number;approvalAssigneeId:number;instrumentType:string;orderKind:string;note:string};items:{trailerConfigJson?:string|null;productId:number;code:string;name:string;unit:string;partCategory:string;isCustom?:number;quantity:number;unitPrice:number;vatRate:number;lineTotal:number}[];schedule:{sequenceNo:number;paymentType:string;dueDate:string;amount:number}[]}&{sale:{orderDate?:string;createdAt:string}}>(`/sales/${editId||copyId}/detail`,{signal:controller.signal}).then(d=>{
         if(controller.signal.aborted)return;
@@ -1740,7 +1747,7 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
         setSplitRows(d.schedule.filter(x=>x.sequenceNo>0).map(x=>({paymentType:x.paymentType,dueDate:x.dueDate,amount:x.amount})));
         const plan=d.schedule.filter(x=>x.sequenceNo>0).map(({dueDate,amount})=>({dueDate,amount}));setManualPlanAmount(true);setPaymentSchedule(plan.length?plan:[{dueDate:addDaysTo(d.sale.orderDate||d.sale.createdAt.slice(0,10),30),amount:0}]);setInstrumentCount(plan.length||1);setTermInstallmentCount(plan.length||1);
       });
-    }).catch(e=>{if(!controller.signal.aborted)setError(e.message);});
+    }).catch(e=>{if(!controller.signal.aborted)setError(e.message);}).finally(()=>{if(!controller.signal.aborted)setSourceLoading(false);});
     return()=>controller.abort();
   }, [editId,copyId,sourceQuoteId,sourceQuoteRevision]);
   const machineGroups=Array.from(new Set(products.filter(p=>p.partCategory==="MACHINE"&&p.productGroup).map(p=>p.productGroup!)));
@@ -1936,7 +1943,11 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
   const shortfall = useForeignTerms?0:["TERM","CHECK","MIXED","SPLIT"].includes(payment) ? Number(Math.max(0,remainingPayment-planTotal).toFixed(2)) : 0;
   const unusedAdvance = Math.max(0,availableAdvance-advanceAmount*exchangeRate);
   const canCoverShortfall = exchangeRate>0 && Number((shortfall*exchangeRate).toFixed(2))<=Number(unusedAdvance.toFixed(2));
+  const quoteChanges=sourceOffer?quoteOrderChanges(sourceOffer.payload,{items:lines,currency,exchangeRate,foreignPaymentTerms:foreignTerms,note}):[];
+  const quoteNeedsReason=quoteChanges.some(c=>c.requiresReason);
   const saveIssues=[
+    sourceQuoteId&&!sourceOffer?'Kaynak teklif yüklenemedi; boş sipariş kaydedilemez':'',
+    quoteNeedsReason&&quoteConversionReason.trim().length<3?'Tekliften farklı düzenlemelerin gerekçesini girin':'',
     directOrder&&orderKind==="SPARE_PART"&&immediateShipment&&recipientName.trim().length<2?"Teslim alan kişiyi girin":"",
     useForeignTerms&&Math.abs(foreignTerms.rows.reduce((sum,row)=>sum+row.percent,0)-100)>0.00001?"Ödeme yüzdeleri toplamı %100 olmalı":"",
     foreignOrder&&!issuerCompany?"Siparişi düzenleyen şirketi seçin":"",
@@ -1963,12 +1974,12 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
     setOverpaymentPrompt(false);
     setBusy(true);
     try {
-      await api((editId ? `/sales/${editId}` : "/sales")+`?company=${foreignOrder?issuerCompany||"CELMAK":"CELMAK"}`, {
+      const saved=await api<{id:number}>((editId ? `/sales/${editId}` : "/sales")+`?company=${foreignOrder?issuerCompany||"CELMAK":"CELMAK"}`, {
         method: editId ? "PUT" : "POST",
         headers: editId ? undefined : {"Idempotency-Key":saleRequestId},
         body: JSON.stringify({
           company:foreignOrder?issuerCompany||undefined:"CELMAK",
-          quoteId:sourceQuoteId||undefined,quoteRevision:sourceQuoteRevision||undefined,
+          quoteId:sourceQuoteId||undefined,quoteRevision:sourceOffer?.revision||sourceQuoteRevision||undefined,quoteConversionReason:sourceOffer?quoteConversionReason.trim()||undefined:undefined,
           customerId,
           orderKind,
           immediateShipment:directOrder&&orderKind==="SPARE_PART"&&immediateShipment,
@@ -2001,6 +2012,7 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
         }),
       });
       guard.allowLeave();
+      if(sourceOffer){navigate(`/satislar/${saved.id}?company=${sourceOffer.quote.company}`);return;}
       navigate((orderKind==="SPARE_PART"?"/yedek-parcalar":"/satislar")+`?company=${foreignOrder?issuerCompany||"CELMAK":"CELMAK"}`);
     } catch (err) {
       setError((err as Error).message);
@@ -2008,6 +2020,7 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
       setBusy(false);
     }
   };
+  if(sourceQuoteId&&(sourceLoading||!sourceOffer))return <><ListLoadStatus loading={sourceLoading} error={error} onRetry={()=>window.location.reload()}/><NavLink className="mini-btn" to={`/teklifler/${sourceQuoteId}`}>Teklife dön</NavLink></>;
   return (
     <form onSubmit={save} onChange={guard.markDirty}>
       <UnsavedChangesDialog guard={guard}/>
@@ -2036,6 +2049,7 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
       />
       <ScreenGuide title="Siparişi müşteri, ürün ve ödeme sırasıyla hazırlayın." steps={["Müşteriyi seçip bakiye ve risk bilgisini kontrol edin.",foreignOrder?"Ürünleri ekleyip miktar ve fiyatı doğrulayın; yurt dışı siparişinde KDV uygulanmaz.":"Ürünleri ekleyin; miktar, birim fiyat ve KDV oranını doğrulayın.",directOrder?"Ödemeyi düzenleyip siparişi kaydedin; elden teslimse Hemen sevk et seçeneğini işaretleyin.":"Peşinat ile vade planını düzenleyip doğru yetkiliye gönderilecek taslağı oluşturun."]} note="Eksik veya fazla ödeme varsa kaydederken nasıl izleneceği sorulur. Her vade tarihi ve tutarı ayrı ayrı değiştirilebilir."/>
       {!!copyId&&!editId&&<p className="info-note" role="status">Yeni bir sipariş hazırlıyorsunuz. Yalnızca müşteri ve ürünler alındı; önceki tahsilat, avans, vade, onay ve sevkiyatlar taşınmadı. Fiyatları ve kuru kontrol edip formda yer alacak ismi ve yeni ödeme planını girin.</p>}
+      {sourceOffer&&<section className="panel pad"><h2>Tekliften siparişe geçiş</h2><p>{quoteChanges.length?'Siparişinizin kaynak tekliften farkları aşağıda gösterilir.':'Ürünler ve ticari koşullar kaynak teklifle aynı. Miktarları ve ödeme tarihlerini kontrol edin.'} Sipariş formunda görünecek ismi ayrıca girin. Kur, teklifin referans kuruyla gelir ve elle değiştirilebilir. B/L, banka ve sipariş teyidi gibi gerçekleşen olay tarihleri yeni sipariş için yeniden doğrulanır; tekliften gerçekleşmiş işlem gibi taşınmaz.</p>{quoteChanges.length>0&&<div className="table-wrap"><table><thead><tr><th>Alan</th><th>Teklif</th><th>Sipariş</th></tr></thead><tbody>{quoteChanges.map((c,i)=><tr key={i}><td>{c.field}</td><td>{c.before}</td><td>{c.after}</td></tr>)}</tbody></table></div>}<label className="field"><span>Tekliften farklı düzenlemelerin gerekçesi {quoteNeedsReason?'(zorunlu)':'(isteğe bağlı)'}</span><textarea maxLength={500} required={quoteNeedsReason} minLength={quoteNeedsReason?3:undefined} value={quoteConversionReason} onChange={e=>{guard.markDirty();setQuoteConversionReason(e.target.value);}} placeholder="Örnek: Müşteri iki makine yerine üç makine istedi; birim fiyat güncellendi."/></label></section>}
       <div className="stepper">
         <span className="active">
           1 <b>Müşteri</b>
@@ -2057,16 +2071,16 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
             <div className="section-content">
               <h2>Siparişin şirketini ve alıcısını seçin</h2>
               {foreignOrder&&<label className="field"><span>Siparişi düzenleyen şirket</span><select required disabled={!!editId||!!sourceQuoteId} value={issuerCompany} onChange={e=>{const next=e.target.value as Company;setIssuerCompany(next);setAdvanceAmount(0);if(next)loadCompanyCustomers(next);}}><option value="">Şirket seçin</option>{Object.entries(companies).map(([key,c])=><option key={key} value={key}>{c.name}</option>)}</select><small>Bu şirketin borç ve avans hesabı kullanılır; diğer şirketin avansı kullanılamaz.</small></label>}
-              {sourceOffer&&<section className="info-note"><b>Kaynak teklif: {sourceOffer.quote.number} / Revizyon {sourceOffer.revision}</b><p>Alıcının kabul ettiği ürünleri ekleyin; miktarları ve fiyatları kontrol edin. Teklifin gönderilmiş sürümü değişmeyecek.</p>{sourceOffer.payload.items.every(item=>item.quantity!==null)&&<button type="button" className="primary-btn" disabled={lines.length>0} onClick={()=>setLines(sourceOffer.payload.items.map(item=>({productId:item.productId,quantity:item.quantity!,unitPrice:item.unitPrice,vatRate:0})))}>Tüm teklifi aynen ekle</button>}{sourceOffer.payload.items.map(item=><button type="button" className="mini-btn" key={item.productId} disabled={lines.some(l=>l.productId===item.productId)} onClick={()=>setLines(rows=>[...rows,{productId:item.productId,quantity:item.quantity||1,unitPrice:item.unitPrice,vatRate:0}])}>{item.description} · {money(item.unitPrice,sourceOffer.payload.currency)} — ekle</button>)}</section>}
+              {sourceOffer&&<section className="info-note"><b>Kaynak teklif: <NavLink to={`/teklifler/${sourceOffer.quote.id}?revision=${sourceOffer.revision}&company=${sourceOffer.quote.company}`}>{sourceOffer.quote.number} / Revizyon {sourceOffer.revision}</NavLink></b><p>Ürünler, teklif fiyatları, belirtilen miktarlar, döviz, ödeme ve teslimat koşulları aktarıldı. Aşağıdaki kalemleri değiştirebilir, kaldırabilir veya ürün ekleyebilirsiniz. Gönderilmiş teklif sürümü korunur; yalnızca siparişi kaydettiğinizde bu teklifle bağlantılı yeni sipariş oluşur.</p>{sourceOffer.payload.items.some(i=>i.quantity===null)&&<p><strong>Miktar bekleniyor:</strong> Teklifte miktarı belirtilmeyen ürünlerin miktarını aşağıda girin. Otomatik 1 adet kabul edilmedi.</p>}<a className="mini-btn" href="#siparis-kalemleri">Aktarılan ürünlere git</a></section>}
 
               <OrderMarketTabs value={orderMarket} onChange={changeOrderMarket} counts={customerCounts} domesticOnly={marketAccessOf(user)==='DOMESTIC'} foreignOnly={user.responsibilityScope==='FOREIGN'} locked={!!editId||!!sourceQuoteId}/>
               <p className="order-market-hint">{orderMarket==='ALL'?`Tüm aktif cariler: ${customerCounts.DOMESTIC} yurt içi, ${customerCounts.FOREIGN} yurt dışı. Liste alfabetiktir; adı veya kodu yazarak arayabilirsiniz.`:orderMarket==='DOMESTIC'?'Yalnızca yurt içi cariler gösteriliyor. Sipariş ÇELMAK hesabında oluşturulur.':'Yalnızca yurt dışı cariler gösteriliyor. Sipariş için ÇELMAK veya ÇELPA seçin.'}</p>
               <p>Bakiye, vade ve risk bilgileri otomatik getirilecek.</p>
-              {orderKind==="SPARE_PART"&&<div className="head-actions"><button type="button" className={!newPerson?"primary-btn":"mini-btn"} onClick={()=>setNewPerson(false)}>Kayıtlı alıcı</button><button type="button" className={newPerson?"primary-btn":"mini-btn"} onClick={()=>{setNewPerson(true);setCustomerId(0);setAdvanceAmount(0);}}>Şahıs / yeni alıcı</button></div>}
+              {orderKind==="SPARE_PART"&&!sourceQuoteId&&<div className="head-actions"><button type="button" className={!newPerson?"primary-btn":"mini-btn"} onClick={()=>setNewPerson(false)}>Kayıtlı alıcı</button><button type="button" className={newPerson?"primary-btn":"mini-btn"} onClick={()=>{setNewPerson(true);setCustomerId(0);setAdvanceAmount(0);}}>Şahıs / yeni alıcı</button></div>}
               {newPerson&&orderKind==="SPARE_PART"&&<PersonBuyer onSelect={c=>{setCustomers(items=>[...items.filter(x=>x.id!==c.id),c]);setCustomerId(c.id);setOrderMarket(c.isForeign?'FOREIGN':'DOMESTIC');setNewPerson(false);setAdvanceAmount(0);guard.markDirty();}}/>}
               <div className="field">
                 <span>Müşteri / alıcı</span>
-                <CustomerPicker customers={visibleCustomers} value={customerId} required onChange={chooseOrderCustomer} />
+                {sourceOffer?<p><strong>{customer?.name}</strong> · Kaynak teklifin alıcısı korunur.</p>:<CustomerPicker customers={visibleCustomers} value={customerId} required onChange={chooseOrderCustomer} />}
               </div>
               {customer && (
                 <div className="customer-summary">
@@ -2101,9 +2115,9 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
             <div className="section-content">
               <h2>Sipariş türü ve ürün seçimi</h2>
               <div className="choice-grid" role="group" aria-label="Sipariş türü">
-                {([["MACHINE","Ana mamul"],["SPARE_PART","Yedek parça"]] as const).map(([kind,label])=><label key={kind} className={orderKind===kind?"selected":""}><input type="radio" name="orderKind" value={kind} checked={orderKind===kind} disabled={(lines.length>0&&orderKind!==kind)||(user.responsibilityScope==="SPARE_PART"&&kind==="MACHINE")} onChange={()=>{setOrderKind(kind);setProductSearch("");setProductGroup("");setProductSubgroup("");setProductPage(1);setAdvanceAmount(0);setDown(0);setPaymentSchedule([{dueDate:addDaysTo(orderDate,30),amount:0}]);setInstrumentCount(1);setTermInstallmentCount(1);}}/><span>{label}</span><CheckCircle2/></label>)}
+                {([["MACHINE","Ana mamul"],["SPARE_PART","Yedek parça"]] as const).map(([kind,label])=><label key={kind} className={orderKind===kind?"selected":""}><input type="radio" name="orderKind" value={kind} checked={orderKind===kind} disabled={!!sourceQuoteId||(lines.length>0&&orderKind!==kind)||(user.responsibilityScope==="SPARE_PART"&&kind==="MACHINE")} onChange={()=>{setOrderKind(kind);setProductSearch("");setProductGroup("");setProductSubgroup("");setProductPage(1);setAdvanceAmount(0);setDown(0);setPaymentSchedule([{dueDate:addDaysTo(orderDate,30),amount:0}]);setInstrumentCount(1);setTermInstallmentCount(1);}}/><span>{label}</span><CheckCircle2/></label>)}
               </div>
-              <p>{orderKind==="MACHINE"?"Önce ürün ailesini, ardından satılacak modeli seçin. Ana mamul fiyatı siparişte elle girilir.":"Yedek parçalar: standart parça, hazır parça, yarı mamul ve diğer parçalar."} {foreignOrder?<b>Yurt dışı siparişinde KDV uygulanmaz. Girdiğiniz fiyat doğrudan satış bedelidir.</b>:<><b>Fiyatı KDV dahil yazın</b>; KDV (%0, %10 veya %20) tutarın içinden ayrılır, üzerine eklenmez.</>}{lines.length>0&&" Sipariş türünü değiştirmek için önce eklenen ürünleri kaldırın."}</p>
+              <p>{orderKind==="MACHINE"?"Önce ürün ailesini, ardından satılacak modeli seçin. Ana mamul fiyatı siparişte elle girilir.":"Yedek parçalar: standart parça, hazır parça, yarı mamul ve diğer parçalar."} {foreignOrder?<b>Yurt dışı siparişinde KDV uygulanmaz. Girdiğiniz fiyat doğrudan satış bedelidir.</b>:<><b>Fiyatı KDV dahil yazın</b>; KDV (%0, %10 veya %20) tutarın içinden ayrılır, üzerine eklenmez.</>}{sourceOffer?" Sipariş türü kaynak tekliften alınır.":lines.length>0&&" Sipariş türünü değiştirmek için önce eklenen ürünleri kaldırın."}</p>
               {orderKind==="MACHINE"&&<><div className="machine-groups" role="group" aria-label="Ürün ailesi">{machineGroups.map(group=><button type="button" className={activeProductGroup===group&&!normalizedProductSearch?"active":""} onClick={()=>{setProductGroup(group);setProductSubgroup("");setProductSearch("");setProductPage(1);}} key={group}>{group}<small>{products.filter(p=>!p.exportConfigOnly&&p.partCategory==="MACHINE"&&p.productGroup===group).length} model</small></button>)}</div>{machineSubgroups.length>0&&<div className="machine-subgroups" role="group" aria-label={`${activeProductGroup} alt grupları`}><b>Römork alt grubu</b><div>{machineSubgroups.map(subgroup=><button type="button" className={activeProductSubgroup===subgroup&&!normalizedProductSearch?"active":""} onClick={()=>{setProductSubgroup(subgroup);setProductSearch("");setProductPage(1);}} key={subgroup}>{subgroup}<small>{products.filter(p=>!p.exportConfigOnly&&p.productSubgroup===subgroup).length} model</small></button>)}</div></div>}</>}
               {foreignOrder&&orderKind==="MACHINE"&&<TrailerConfigurator products={products} onAdd={(product,input)=>{const key=trailerKey(product.id,input);setLines(rows=>{const existing=rows.find(l=>trailerKey(l.productId,l.trailerConfig)===key);return existing?rows.map(l=>l===existing?{...l,quantity:l.quantity+1}:l):[...rows,{lineKey:crypto.randomUUID(),productId:product.id,quantity:1,unitPrice:0,vatRate:0,trailerConfig:input}]})}}/>}
               {orderKind==="SPARE_PART"&&<SpareCatalogPicker products={products} onAdd={addProduct}/>}
@@ -2165,20 +2179,24 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
                                 (x.lineKey||`product-${x.productId}`) === l.lineKey
                                   ? {
                                       ...x,
-                                      quantity: Math.max(1, x.quantity - 1),
+                                      quantity: Math.max(l.product.unit.toLocaleLowerCase("tr")==="adet"?1:0.001,Number((x.quantity-1).toFixed(3))),
                                     }
                                   : x,
                               ),
                             )
                           }
+                          disabled={l.quantity<=(l.product.unit.toLocaleLowerCase("tr")==="adet"?1:0.001)}
                         >
                           −
                         </button>
                         <input
                           type="number"
-                          value={l.quantity}
+                          value={l.quantity||""}
+                          placeholder="Miktar girin"
                           aria-label={`${l.product.name} miktarı`}
-                          min="1"
+                          min="0.001"
+                          step="0.001"
+                          required
                           max={l.product.stockTracking?l.product.stockQuantity:undefined}
                           onChange={(e) =>
                             setLines((v) =>
@@ -2317,7 +2335,7 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
                   </div>
                 ))}
               </section>
-              <label className="field order-note"><span>Sipariş notu</span><textarea maxLength={500} value={note} onChange={e=>setNote(e.target.value)}/></label>
+              <label className="field order-note"><span>Sipariş notu</span><textarea maxLength={4500} value={note} onChange={e=>setNote(e.target.value)}/></label>
               {foreignOrder&&legacyForeign&&<p className="info-note">Bu eski siparişin mevcut ödeme planı korunuyor. Yeni yurt dışı siparişleri ayrı ödeme koşullarıyla oluşturulur.</p>}
               {useForeignTerms?<ForeignPaymentEditor value={foreignTerms} onChange={setForeignTerms} total={total} advance={advanceAmount} currency={currency}/>:fullyFromAdvance?<div className="advance-covered"><CheckCircle2/><div><b>Siparişin tamamı avanstan karşılanıyor</b><p>Yeni tahsilat, taksit veya çek planı oluşturulmayacak.</p></div></div>:<>
               <h3>Kalan tutarın ödeme şekli</h3>

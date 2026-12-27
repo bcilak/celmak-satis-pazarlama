@@ -5,7 +5,7 @@ export function changeFields(value:unknown,prefix=''):Record<string,string>{
  for(const [raw,v] of Object.entries(value)){
   const key=clean(raw);if(['technical','customer','sale'].includes(key)&&v&&typeof v==='object'){Object.assign(result,changeFields(v,prefix));continue;}
   if(!labels[key]||v&&typeof v==='object')continue;
-  const statuses:Record<string,string>={DRAFT:'Taslak',PENDING_APPROVAL:'Onay bekliyor',APPROVED:'Onaylandı / kesinleşti',COMPLETED:'Tamamlandı',REJECTED:'Reddedildi',CANCELLED:'İptal edildi',DELIVERED:'Teslim edildi',PLANNED:'Planlandı',PAID:'Ödendi',REVERSED:'Ters kayıtla iptal edildi',REVISION_REQUESTED:'Düzeltme istendi'};
+  const statuses:Record<string,string>={DRAFT:'Taslak',SENT:'Gönderildi',WAITING:'Dönüş bekleniyor',ACCEPTED:'Kabul edildi',CONVERTED:'Siparişe dönüştü',EXPIRED:'Süresi doldu',PENDING_APPROVAL:'Onay bekliyor',APPROVED:'Onaylandı / kesinleşti',COMPLETED:'Tamamlandı',REJECTED:'Reddedildi',CANCELLED:'İptal edildi',DELIVERED:'Teslim edildi',PLANNED:'Planlandı',PAID:'Ödendi',REVERSED:'Ters kayıtla iptal edildi',REVISION_REQUESTED:'Düzeltme istendi'};
   result[prefix+labels[key]]=v==null||v===''?'—':['active','isForeign'].includes(key)?(v?'Evet':'Hayır'):key==='status'?(statuses[String(v)]||String(v)):typeof v==='boolean'?(v?'Evet':'Hayır'):String(v).slice(0,500);
  }
  return result;

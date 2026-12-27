@@ -215,3 +215,15 @@ Doğrulama: `tests/documentary-payments.mjs` B/L evrak tarihi ve bankaya ulaşma
 - Yeni test: tests/change-confirmation.mjs — vazgeçmede sıfır istek, gerekçe/kimlik kaydı, gizli alanların dışlanması, şirket/bölge izolasyonu ve eski değer çakışması.
 - Yerel sekiz iş tablosu yedekle satır bazında karşılaştırıldı: cari, sipariş, kalem, muhasebe hareketi, vade, sevkiyat, sevkiyat kalemi ve tahsilat verileri değişmedi. Canlıya veri aktarımı yapılmadı.
 - Eksik bilgiler PDF'inin D/A vade başlangıcı ve tam İngilizce ödeme cümlesi soruları güncellendi. Yanıt gelmeden yeni D/A başlangıç varsayımı uygulanmadı.
+
+
+### 27 Aralık — tekliften siparişe aktarım, liste filtreleri ve cari hazırlığı
+
+- Seçilen teklif sürümündeki ürünler, fiyatlar, bilinen miktarlar, döviz, referans kur, ödeme ve teslimat koşulları sipariş formuna otomatik aktarılır. Miktarı boş birim fiyat tekliflerinde otomatik 1 adet varsayılmaz; miktar açıkça tamamlanır. Ürün listesi yüklenemediğinde boş siparişe devam edilmez.
+- Sipariş hazırlığında ürün ekleme/çıkarma, bilinen miktar/fiyat ve ticari koşul değişiklikleri karşılaştırılır. Değişiklik gerekçesi sunucuda da doğrulanır; kaynak teklif sürümü ve dönüşüm anındaki farklar değişmez kayıtta saklanır. Kaydedilmeden teklif siparişe dönüşmez. Teklifteki B/L/banka/teyit olay tarihleri yeni siparişin gerçekleşmiş olayı gibi taşınmaz.
+- Taslak durumdaki geçersiz müşteri dönüşü düğmeleri pasiftir; adımlar açıklanır. Önceki sürüm bağlantısı ve sipariş bağlantısı korunur. Aynı teklif ikinci kez siparişe dönüşmez.
+- Teklif listesinde tarih türü/aralık, cari, model/metin, durum, sipariş numarası/dönüşüm ve para birimi filtreleri; tarih/cari/TL karşılığı tutar sıralaması; durum kartları, sayfalama ve filtreyle aynı CSV çıktısı bulunur. Bilinmeyen miktar toplam 0 olarak gösterilmez.
+- Teklif, cari, ürün, sürüm, durum ve bağlı sipariş bağlantıları ilgili kaydı açar. Responsive yerleşimde sayfa sağa taşmaz; geniş tablo kendi alanında kaydırılır.
+- Yurt dışı firma kataloğu ilk normal uygulama açılışında bir kez hazırlanır; işaret system_settings içinde kalıcıdır. Tekrarlanan açılış arşivlenmiş/yeniden adlandırılmış kayıtları geri açmaz veya geçmişi değiştirmez. Çakışan ülke/test/çoklu isimler otomatik birleştirilmez. Kodlar mevcut yerli cariler yeniden numaralandırılmadan tahsis edilir. Otomatik işlem sistem aktörüyle audit kaydı bırakır.
+- Canlı kalıcı veri için DATA_DIR aynı dizini göstermeli; bu çalışma canlı sunucunun disk/servis ayarını doğrulamamıştır. Yerel veritabanı dağıtıma alınmaz.
+- Üretim koşulunda gerçek yeniden başlatma testi: 32 kayıt otomatik hazır, mükerrer kayıt yok, pasif/yeniden adlandırılmış kayıtlar korunmuş, yurt içi bakiyeler ve muhasebe geçmişi aynı. Yerel 11 iş tablosu işlem öncesi hash ile karşılaştırıldı; değişmedi.

@@ -1,4 +1,5 @@
 export const auditActionLabels:Record<string,string>={
+ QUOTE_CREATED:'Teklif hazırlandı',QUOTE_REVISED:'Teklifin yeni sürümü hazırlandı',QUOTE_STATUS_CHANGED:'Teklifin durumu değiştirildi',QUOTE_CONVERTED:'Teklif siparişe dönüştürüldü',SALE_FROM_QUOTE:'Sipariş tekliften oluşturuldu',
  SALE_FORM_NAME_UPDATED:'Sipariş formundaki isim değiştirildi',
  EXPORT_SETTINGS_UPDATED:'İhracat firma ve şablon ayarları güncellendi',EXPORT_FILE_CREATED:'İhracat dosyası oluşturuldu',EXPORT_FILE_ORDERS_LINKED:'İhracat dosyasına sipariş bağlandı',EXPORT_DOCUMENT_SAVED:'İhracat belgesi taslak sürümü kaydedildi',EXPORT_DOCUMENT_ISSUE:'İhracat belgesi kesinleştirildi',EXPORT_DOCUMENT_CANCEL:'İhracat belgesi iptal edildi',PRODUCT_TECHNICAL_UPDATED:'Ürün teknik kartı güncellendi',PRODUCT_PHOTO_ADDED:'Ürüne görsel eklendi',PRODUCT_PHOTO_RESTORED:'Ürün görseli yeniden etkinleştirildi',PRODUCT_PHOTO_UPDATED:'Ürün görsel bilgileri değiştirildi',
 

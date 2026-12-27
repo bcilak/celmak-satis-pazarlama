@@ -1,3 +1,5 @@
+import {listQuotes} from './quoteListing.ts';
+import type {QuoteOrderChange} from '../src/quoteOrder.ts';
 import {exportProfile} from './exportProfile.ts';
 import {technicalOf,photosOf} from './productTechnical.ts';
 import {createHash} from 'node:crypto';
@@ -20,23 +22,21 @@ export function quoteSource(req:Request,id:number,revision:number,customerId:num
  if(q.converted_sale_id)throw new Error('Bu teklif zaten siparişe dönüştürüldü. İlgili siparişi açın.');
  if(q.customer_id!==customerId)throw new Error('Teklifin alıcısı korunmalı. Farklı alıcı için yeni teklif hazırlayın.');
  const snapshot=db.prepare('SELECT payload_json FROM quote_revisions WHERE quote_id=? AND revision=?').get(id,revision) as {payload_json:string}|undefined;
- if(!snapshot||!db.prepare("SELECT id FROM quote_events WHERE quote_id=? AND revision=? AND status IN ('SENT','ACCEPTED')").get(id,revision))throw new Error('Siparişe dönüştürmek için gönderilmiş bir teklif sürümü seçin.');
+ const state=db.prepare('SELECT status FROM quote_events WHERE quote_id=? AND revision=? ORDER BY id DESC LIMIT 1').get(id,revision);
+ if(!snapshot||!state||!['SENT','WAITING','ACCEPTED'].includes(String(state.status)))throw new Error('Siparişe dönüştürmek için gönderilmiş ve reddedilmemiş bir teklif sürümü seçin.');
  const payload=JSON.parse(snapshot.payload_json) as QuotePayload;
  if(payload.validUntil<businessToday())throw new Error('Teklifin geçerlilik süresi doldu. Yeni revizyon hazırlayın.');
  return {quote:q,payload};
 }
-export function completeQuote(req:Request,id:number,revision:number,saleId:number){
+export function completeQuote(req:Request,id:number,revision:number,saleId:number,details?:{reason?:string;changes:QuoteOrderChange[]}){
  const changed=db.prepare("UPDATE quotes SET converted_sale_id=?,status='CONVERTED' WHERE id=? AND converted_sale_id IS NULL AND company=current_company()").run(saleId,id);
  if(!changed.changes)throw new Error('Teklif daha önce siparişe dönüştürülmüş.');
- db.prepare("INSERT INTO quote_events(quote_id,revision,status,actor_id,note) VALUES (?,?,'CONVERTED',?,?)").run(id,revision,req.user.id,'Sipariş: '+saleId);
- audit(req.user.id,'QUOTE_CONVERTED','quote',id,null,{company:currentCompany(),revision,saleId},req.ip,req.correlationId);
+ db.prepare("INSERT INTO quote_events(quote_id,revision,status,actor_id,note) VALUES (?,?,'CONVERTED',?,?)").run(id,revision,req.user.id,('Sipariş: '+saleId+(details?.reason?' · '+details.reason:'')).slice(0,1000));
+ audit(req.user.id,'QUOTE_CONVERTED','quote',id,null,{company:currentCompany(),revision,saleId,...details},req.ip,req.correlationId);
+ audit(req.user.id,'SALE_FROM_QUOTE','sale',saleId,null,{quoteId:id,revision,...details},req.ip,req.correlationId);
 }
 export function registerQuotes(app:Express){
- app.get('/api/quotes',(req,res)=>{
-  const state=String(req.query.status||'ALL');if(!['ALL','DRAFT','SENT','WAITING','ACCEPTED','REJECTED','EXPIRED','CONVERTED'].includes(state))return res.status(400).json({message:'Teklif durumu geçersiz.'});
-  const rows=db.prepare(`SELECT q.*,c.name customerName,c.is_foreign isForeign,c.is_agro isAgro FROM quotes q JOIN customers c ON c.id=q.customer_id WHERE q.company=current_company() AND c.is_test=0 AND c.is_foreign=1 ORDER BY q.id DESC`).all();
-  res.json(rows.filter(q=>readable(req,q as never)&&(!req.query.orderKind||req.query.orderKind==='ALL'||q.order_kind===req.query.orderKind)&&(req.query.leadSource==='AGRO'?q.isAgro===1:req.query.leadSource==='OTHER'?q.isAgro===0:true)).map(q=>({...q,status:q.status!=='CONVERTED'&&JSON.parse(String(db.prepare('SELECT payload_json FROM quote_revisions WHERE quote_id=? AND revision=?').get(q.id,q.current_revision)?.payload_json)).validUntil<businessToday()?'EXPIRED':q.status,canEdit:writable(req,q as never)})).filter(q=>state==='ALL'||q.status===state));
- });
+ app.get('/api/quotes',(req,res)=>listQuotes(req,res,readable,writable));
  app.get('/api/quotes/:id',(req,res)=>{
   const q=db.prepare('SELECT q.*,c.is_test,c.is_foreign FROM quotes q JOIN customers c ON c.id=q.customer_id WHERE q.id=? AND q.company=current_company()').get(Number(req.params.id));
   if(!q||q.is_test||!q.is_foreign||!readable(req,q as never))return res.status(404).json({message:'Teklif bulunamadı.'});
@@ -85,10 +85,12 @@ export function registerQuotes(app:Express){
  };
  app.post('/api/quotes',save);app.post('/api/quotes/:id/revisions',save);
  app.post('/api/quotes/:id/status',(req,res)=>{
-  const p=z.object({status:z.enum(['SENT','WAITING','ACCEPTED','REJECTED']),expectedRevision:z.number().int().positive(),note:z.string().trim().max(1000).default('')}).safeParse(req.body);
+  const p=z.object({status:z.enum(['SENT','WAITING','ACCEPTED','REJECTED']),expectedRevision:z.number().int().positive(),expectedStatus:z.enum(['DRAFT','SENT','WAITING','ACCEPTED','REJECTED','EXPIRED']).optional(),note:z.string().trim().max(1000).default('')}).safeParse(req.body);
   if(!p.success)return res.status(400).json({message:'Teklif durumunu kontrol edin.'});
   const q=db.prepare('SELECT * FROM quotes WHERE id=? AND company=current_company()').get(Number(req.params.id));if(!q||!writable(req,q as never))return res.status(403).json({message:'Bu teklif için işlem yetkiniz yok.'});
   if(q.converted_sale_id||q.current_revision!==p.data.expectedRevision)return res.status(409).json({message:'Teklif değişmiş veya siparişe dönüştürülmüş.'});
+  if(p.data.expectedStatus&&p.data.expectedStatus!==q.status)return res.status(409).json({message:'Teklifin durumu başka bir işlemde değişti. Sayfayı yenileyin.'});
+  if(p.data.status===q.status)return res.json({message:'Teklif zaten bu durumda.'});
   if(p.data.status!=='SENT'&&q.status==='DRAFT')return res.status(409).json({message:'Önce gönderilen sürümü işaretleyin.'});
   transaction(()=>{db.prepare('UPDATE quotes SET status=? WHERE id=?').run(p.data.status,q.id);db.prepare('INSERT INTO quote_events(quote_id,revision,status,actor_id,note) VALUES (?,?,?,?,?)').run(q.id,q.current_revision,p.data.status,req.user.id,p.data.note);audit(req.user.id,'QUOTE_STATUS_CHANGED','quote',Number(q.id),{status:q.status},{...p.data,company:currentCompany()},req.ip,req.correlationId);});
   res.json({message:'Teklif durumu kaydedildi. Bu işlem e-posta göndermez.'});

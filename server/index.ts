@@ -1,3 +1,4 @@
+import {quoteOrderChanges} from '../src/quoteOrder.ts';
 import {changeFields} from '../src/changePresentation.ts';
 import {changeContext} from './changeContext.ts';
 import {enforceMarketAccess,marketNotificationSql} from './marketAccess.ts';
@@ -1016,15 +1017,13 @@ app.get("/api/dashboard", (req, res) => {
 });
 
 
+app.get('/api/customers/foreign-catalog/status',(_req,res)=>{
+ const saved=db.prepare("SELECT value FROM system_settings WHERE key='foreign.catalog.initialized.v1'").get();
+ const counts=db.prepare(`SELECT COUNT(*) total,SUM(CASE WHEN c.active=1 THEN 1 ELSE 0 END) active FROM customer_catalog_imports m JOIN customers c ON c.id=m.customer_id WHERE c.is_test=0 AND c.is_foreign=1`).get();
+ res.json({initialized:!!saved,total:Number(counts?.total||0),active:Number(counts?.active||0),review:saved?JSON.parse(String(saved.value)).skipped||[]:[]});
+});
 app.post("/api/customers/foreign-catalog/import", allow("ADMIN"), (req,res)=>{
-  const result=transaction(()=>importForeignCustomers(db,
-    entry=>insertCustomer(customerSchema.parse({name:entry.name,isForeign:true,country:entry.country,tags:[entry.isDealer?"DEALER":"CUSTOMER"]}),req,"FOREIGN_CATALOG").id,
-    (customer,entry)=>{
-      const country=entry.country || (customer.country === "Türkiye" ? null : customer.country);
-      db.prepare('UPDATE customers SET is_foreign=1,country=? WHERE id=?').run(country,customer.id);
-      audit(req.user.id,"CUSTOMER_UPDATED","customer",customer.id,customer,{isForeign:true,country,source:"FOREIGN_CATALOG"},req.ip,req.correlationId);
-    }));
-  res.json(result);
+ const result=transaction(()=>syncForeignCatalog(req));res.json(result);
 });
 
 
@@ -1083,7 +1082,7 @@ const customerSchema = z.object({
 type CustomerInput = z.infer<typeof customerSchema>;
 
 /** Cari kartını ve türlerini yazar; çağıran taraf transaction içinde çağırmalıdır. */
-function insertCustomer(input: CustomerInput, req: Request, source = "FORM") {
+function insertCustomer(input: CustomerInput, req: {user:{id:number|null};ip?:string;correlationId:string}, source = "FORM") {
   const temporary = `TMP-${randomUUID()}`;
   const inserted = db
     .prepare(
@@ -1126,6 +1125,26 @@ function insertCustomer(input: CustomerInput, req: Request, source = "FORM") {
   audit(req.user.id, "CUSTOMER_CREATED", "customer", id, null, { ...input, code, source }, req.ip, req.correlationId);
   return { id, code };
 }
+
+const foreignCatalogMarker='foreign.catalog.initialized.v1';
+function syncForeignCatalog(actor:{user:{id:number|null};ip?:string;correlationId:string}){
+ const result=importForeignCustomers(db,
+  entry=>insertCustomer(customerSchema.parse({name:entry.name,isForeign:true,country:entry.country,tags:[entry.isDealer?'DEALER':'CUSTOMER']}),actor,'FOREIGN_CATALOG').id,
+  (customer,entry)=>{
+   const country=entry.country||(customer.country==='Türkiye'?null:customer.country);
+   if(customer.is_foreign===1&&customer.country===country)return;
+   db.prepare('UPDATE customers SET is_foreign=1,country=? WHERE id=?').run(country,customer.id);
+   audit(actor.user.id,'CUSTOMER_UPDATED','customer',customer.id,customer,{isForeign:true,country,source:'FOREIGN_CATALOG'},actor.ip,actor.correlationId);
+  });
+ db.prepare('INSERT INTO system_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(foreignCatalogMarker,JSON.stringify({at:new Date().toISOString(),skipped:result.skipped}));
+ return result;
+}
+/** A one-time catalogue preparation, never a per-request or every-boot restoration. */
+export function initializeForeignCatalog(){
+ if(db.prepare('SELECT key FROM system_settings WHERE key=?').get(foreignCatalogMarker))return null;
+ return transaction(()=>syncForeignCatalog({user:{id:null},correlationId:'foreign-catalog-initialization-v1'}));
+}
+if(process.env.CELMAK_IN_PROCESS_TEST!=='true')initializeForeignCatalog();
 
 app.post(
   "/api/customers",
@@ -2134,6 +2153,7 @@ app.post("/api/products/custom", allow("ADMIN", "SALES"), (req, res) => {
 });
 
 const saleSchema = z.object({
+  quoteConversionReason:z.string().trim().min(3).max(500).optional(),
   quoteId:z.number().int().positive().optional(),
   quoteRevision:z.number().int().positive().optional(),
   company:z.enum(["CELMAK","CELPA"]).optional(),
@@ -2160,7 +2180,7 @@ const saleSchema = z.object({
   dueIntervalDays: z.number().int().min(1).max(365).optional(),
   /** Sipariş tarihi; geçmiş tarihli sipariş için. Boşsa bugün. */
   orderDate: z.string().date().optional(),
-  note: z.string().max(500).optional(),
+  note: z.string().max(4500).optional(),
   items: z
     .array(
       z.object({
@@ -2265,7 +2285,9 @@ app.get("/api/sales/:id/detail", (req,res)=>{
   sale.advanceAppliedTry=Number((Number(sale.advanceAmount)*Number(sale.exchangeRate)).toFixed(2));
   const approvalHistory=db.prepare(`SELECT a.id,a.status,a.reason,a.requested_at requestedAt,a.decided_at decidedAt,a.decided_by_name decidedBy,a.decided_by_email decidedByEmail,u.name assignedTo,CASE WHEN a.revision_request_id IS NULL THEN 'Sipariş' ELSE 'Revizyon' END kind FROM approvals a LEFT JOIN users u ON u.id=a.assigned_to WHERE a.entity_type='SALE' AND a.entity_id=? ORDER BY a.id DESC`).all(id);
   const exportFiles=db.prepare('SELECT f.id,f.number,f.title FROM export_files f JOIN export_file_sales fs ON fs.file_id=f.id WHERE fs.sale_id=? AND f.company=current_company() ORDER BY f.id DESC').all(id);
-  res.json({sale,paymentSummary:saleFinancialSummary(db,id),items,schedule,shipments,returns,amendments,revisionRequests,approvalHistory,exportFiles});
+  const conversion=db.prepare("SELECT new_value,actor_name actor,created_at createdAt FROM audit_logs WHERE entity_type='sale' AND entity_id=? AND action='SALE_FROM_QUOTE' AND record_company=current_company() ORDER BY id DESC LIMIT 1").get(String(id));
+  const quoteConversion=conversion?{...JSON.parse(String(conversion.new_value)),actor:conversion.actor,createdAt:conversion.createdAt}:null;
+  res.json({sale,quoteConversion,paymentSummary:saleFinancialSummary(db,id),items,schedule,shipments,returns,amendments,revisionRequests,approvalHistory,exportFiles});
 });
 
 // Onaylı sipariş revizyonu (ör. 10 tamburlu yerine 8 tamburlu + 2 silaj).
@@ -2732,7 +2754,7 @@ const saveSale = (req: Request, res: Response) => {
   if(!customer.is_foreign&&currentCompany()!=='CELMAK')return res.status(400).json({message:'Yurt içi siparişler ÇELMAK adına oluşturulur.'});
   if(input.quoteId){
    if(editId||!input.quoteRevision)return res.status(400).json({message:'Kaynak teklif sürümünü seçin.'});
-   try{const source=quoteSource(req,input.quoteId,input.quoteRevision,input.customerId);if(source.quote.order_kind!==input.orderKind)throw new Error('Teklifin ürün türünü koruyun.');}catch(e){return res.status(409).json({message:(e as Error).message});}
+   try{const source=quoteSource(req,input.quoteId,input.quoteRevision,input.customerId);if(source.quote.order_kind!==input.orderKind)throw new Error('Teklifin ürün türünü koruyun.');const changes=quoteOrderChanges(source.payload,input);if(changes.some(c=>c.requiresReason)&&!input.quoteConversionReason)throw new Error('Tekliften farklı ürün, miktar, fiyat veya koşullar için değişiklik gerekçesi girin.');}catch(e){return res.status(409).json({message:(e as Error).message});}
   }
   if(editId){const oldConfigured=db.prepare('SELECT product_id FROM sale_items WHERE sale_id=? AND trailer_config_json IS NOT NULL').all(editId);if(oldConfigured.some(old=>input.items.some(i=>i.productId===old.product_id&&i.trailerConfig===undefined)))return res.status(400).json({message:'Römork donanımını koruyarak düzenleyin; donanımı kaldırmak için açıkça standart ürün seçin.'});}
   const calculatedItems = priceSaleLines(input.items, input.orderKind, Boolean(customer.is_foreign));
@@ -2796,8 +2818,10 @@ const saveSale = (req: Request, res: Response) => {
       const saleId = Number(result.lastInsertRowid);
       if(!previous)db.prepare('UPDATE sales SET issuer_snapshot=? WHERE id=?').run(JSON.stringify(companies[currentCompany()]),saleId);
       if(input.quoteId){
-        quoteSource(req,input.quoteId,input.quoteRevision!,input.customerId);
-        completeQuote(req,input.quoteId,input.quoteRevision!,saleId);
+        const source=quoteSource(req,input.quoteId,input.quoteRevision!,input.customerId);
+        const changes=quoteOrderChanges(source.payload,input);
+        if(changes.some(c=>c.requiresReason)&&!input.quoteConversionReason)throw new Error('Tekliften farklı düzenlemelerin gerekçesini girin.');
+        completeQuote(req,input.quoteId,input.quoteRevision!,saleId,{reason:input.quoteConversionReason,changes});
         db.prepare('UPDATE sales SET source_quote_id=?,source_quote_revision=? WHERE id=?').run(input.quoteId,input.quoteRevision!,saleId);
       }
       db.prepare('UPDATE sales SET foreign_payment_terms=? WHERE id=?').run(exportTerms?JSON.stringify(exportTerms):null,saleId);

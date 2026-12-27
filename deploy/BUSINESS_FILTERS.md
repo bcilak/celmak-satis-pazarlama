@@ -22,3 +22,12 @@
 - Parça kataloğu bölgeden bağımsızdır; bölge filtresi katalogdaki parçaları değil yedek parça siparişlerini süzer. Kullanıcı, güvenlik ve denetim kayıtları bir satış bölgesi gibi sınıflandırılmaz.
 
 `npm run verify` genel kontrolleri; `tests/business-filters.mjs` aynı caride iki sipariş türü, yurt içi/yurt dışı, gerçek/test, özel kg ürün, onay, sevkiyat, rapor/CSV, bağlanmamış avans ve sınıflandırma değişikliği senaryolarını doğrular.
+
+
+## Teklif listesi ve ilk yurt dışı cari hazırlığı
+
+`/teklifler` tarih türü (son sürüm belge tarihi / ilk oluşturulma / son işlem), tarih aralığı, cari, durum, model/metin, bağlı sipariş, dönüşüm ve döviz filtreleri içerir. CSV aynı filtrelerin tamamını, sayfalama dışında kullanır. Tutar sıralaması kayıtlı kurla TL karşılığıdır; miktarı belirtilmemiş teklifler sona gelir.
+
+Paylaşılan 32 firmalık yurt dışı katalog, uygulamanın ilk normal açılışında bir kez hazırlanır. Kalıcı `foreign.catalog.initialized.v1` işareti sonraki açılışlarda yeniden aktarımı önler. Pasif kayıtlar açılmaz; ad/kod/bakiye/geçmiş üzerine yazılmaz. Çakışan eşleşmeler yönetici incelemesine bırakılır. Yurt içi kullanıcılar katalog yönetimi uç noktalarına erişemez.
+
+Dağıtımda `.env` / servis içindeki DATA_DIR kalıcı mevcut veritabanını göstermelidir (örnek servis: `/var/lib/celmak/data`). Yeni sürümde veritabanı kopyalamayın; yerel deneme siparişlerini canlıya taşımayın. Katalog hazırlığı bir kayıp-veri geri yükleme mekanizması değildir; mevcut kalıcı disk ve yedek düzeni korunmalıdır.
