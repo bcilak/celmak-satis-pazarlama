@@ -1,15 +1,19 @@
+import {marketAccessOf,type MarketAccess} from '../src/marketAccess.ts';
+import {companySql} from './companyContext.ts';
 import type {Request,Response,NextFunction} from 'express';
 import {db} from './database.ts';
 export type ResponsibilityScope='ALL'|'FOREIGN'|'SPARE_PART';
-type ScopedUser={id:number;responsibilityScope?:ResponsibilityScope};
+type ScopedUser={marketAccess?:MarketAccess;id:number;responsibilityScope?:ResponsibilityScope};
 export const isResponsible=(user:ScopedUser)=>!!user.responsibilityScope&&user.responsibilityScope!=='ALL';
 export function responsibleCustomerSql(user:ScopedUser={id:0},alias='c'){
+ if(marketAccessOf(user)==='DOMESTIC')return `${alias}.is_foreign=0`;
+ if(marketAccessOf(user)==='FOREIGN'&&user.responsibilityScope!=='FOREIGN')return `${alias}.is_foreign=1`;
  if(user.responsibilityScope==='FOREIGN')return `${alias}.is_foreign=1 AND (NOT EXISTS(SELECT 1 FROM customer_tags rt WHERE rt.customer_id=${alias}.id AND rt.tag='SUPPLIER') OR EXISTS(SELECT 1 FROM customer_tags rt WHERE rt.customer_id=${alias}.id AND rt.tag IN ('CUSTOMER','DEALER')))`;
  if(user.responsibilityScope==='SPARE_PART')return `(NOT EXISTS(SELECT 1 FROM customer_tags rt WHERE rt.customer_id=${alias}.id AND rt.tag='SUPPLIER') OR EXISTS(SELECT 1 FROM customer_tags rt WHERE rt.customer_id=${alias}.id AND rt.tag IN ('CUSTOMER','DEALER')))`;
  return '1=1';
 }
 export function responsibleSaleSql(user:ScopedUser={id:0},alias='s'){
- return user.responsibilityScope==='SPARE_PART'?`${alias}.order_kind='SPARE_PART'`:user.responsibilityScope==='FOREIGN'?`EXISTS(SELECT 1 FROM customers rc WHERE rc.id=${alias}.customer_id AND rc.is_foreign=1)`:'1=1';
+ return `(${companySql(alias)}) AND (${marketAccessOf(user)==='ALL'?'1=1':`EXISTS(SELECT 1 FROM customers mc WHERE mc.id=${alias}.customer_id AND mc.is_foreign=${marketAccessOf(user)==='FOREIGN'?1:0})`}) AND (`+(user.responsibilityScope==='SPARE_PART'?`${alias}.order_kind='SPARE_PART'`:user.responsibilityScope==='FOREIGN'?`EXISTS(SELECT 1 FROM customers rc WHERE rc.id=${alias}.customer_id AND rc.is_foreign=1)`:'1=1')+')';
 }
 export function canManageLinkedSale(user:ScopedUser,saleId:unknown):boolean {
  if(!isResponsible(user)||saleId==null)return true;
@@ -17,7 +21,7 @@ export function canManageLinkedSale(user:ScopedUser,saleId:unknown):boolean {
 }
 /** Shared financial history stays visible without offering links to inaccessible records. */
 export function permittedRecordTarget(user:ScopedUser,target:string|null):string|null {
- if(!target||!isResponsible(user))return target;
+ if(!target||(!isResponsible(user)&&marketAccessOf(user)==='ALL'))return target;
  const url=new URL(target,'http://local');
  const sale=url.pathname.match(/^\/(?:satislar|onaylar\/siparis)\/(\d+)(?:\/|$)/);
  if(sale)return db.prepare(`SELECT s.id FROM sales s JOIN customers c ON c.id=s.customer_id WHERE s.id=? AND ${responsibleSaleSql(user)} AND ${responsibleCustomerSql(user)}`).get(Number(sale[1]))?target:null;
@@ -30,8 +34,8 @@ export function responsibleOperation(req:Request){
  if(!isResponsible(req.user))return false;
  const path=req.path.replace(/^\/api/,'');
  if(req.method==='GET')return !/^\/(admin|audit-logs|delegations|approvals)/.test(path);
- return /^\/customers\/\d+\/(opening-balance|advance-balance|note|reconciliations)$/.test(path)||
-  /^\/sales(?:\/\d+(?:\/(submit|amendments|returns|responsibility))?|\/person-buyer)?$/.test(path)||
+ return /^\/export-(?:settings|files(?:\/\d+(?:\/(?:documents|orders))?)?|documents\/\d+\/(?:revisions|issue|cancel))$/.test(path)||/^\/products\/\d+\/(?:technical|photos(?:\/\d+)?)$/.test(path)||/^\/quotes(?:\/\d+(?:\/(?:revisions|status))?)?$/.test(path)||/^\/customers\/\d+\/(opening-balance|advance-balance|note|reconciliations|agro-source)$/.test(path)||
+  /^\/sales(?:\/\d+(?:\/(submit|amendments|returns|responsibility|document-details|foreign-payment-dates|foreign-collection-expectations))?|\/person-buyer)?$/.test(path)||
   /^\/shipments(?:\/\d+\/(status|details))?$/.test(path)||
   /^\/receipts(?:\/\d+(?:\/reverse)?|\/check-advances)?$/.test(path)||
   (/^\/instruments\/\d+\/movements$/.test(path)&&['IN_PORTFOLIO','COLLECTED'].includes(req.body?.status))||(/^\/instruments\/\d+$/.test(path)&&req.method==='PUT')||path==='/instruments/intake'||path==='/products/custom'||path==='/products/parts'||path==='/customers'||/^\/customers\/\d+$/.test(path)&&req.method==='PUT';

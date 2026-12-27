@@ -1,3 +1,4 @@
+import {trailerInput} from './trailerConfigurations.ts';
 export type OrderCopySource = {
   sale: {
     customerId: number;
@@ -6,7 +7,7 @@ export type OrderCopySource = {
     exchangeRate: number;
   };
   items: {
-    productId: number;
+    trailerConfigJson?:string|null;productId: number;
     quantity: number;
     vatRate: number;
     lineTotal: number;
@@ -38,7 +39,7 @@ export function prepareOrderCopy(
     advanceAmount: 0,
     downPayment: 0,
     lines: source.items.map((item) => ({
-      productId: item.productId,
+      ...(item.trailerConfigJson?{trailerConfig:trailerInput(item.trailerConfigJson),lineKey:crypto.randomUUID()}:{}),productId: item.productId,
       quantity: item.quantity,
       unitPrice: Number((item.lineTotal / item.quantity).toFixed(2)),
       vatRate: item.vatRate,

@@ -1,3 +1,4 @@
+import {ChangeConfirmation} from "./ChangeConfirmation"
 import { AppErrorBoundary } from "./AppErrorBoundary"
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -11,5 +12,5 @@ import './workspace.css'
 const router=createBrowserRouter([{path:'*',element:<App/>}])
 
 createRoot(document.getElementById('root')!).render(
-  <StrictMode><AppErrorBoundary><RouterProvider router={router}/></AppErrorBoundary></StrictMode>,
+  <StrictMode><AppErrorBoundary><ChangeConfirmation/><RouterProvider router={router}/></AppErrorBoundary></StrictMode>,
 )

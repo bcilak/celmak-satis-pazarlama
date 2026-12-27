@@ -316,3 +316,6 @@
 }
 
 .sale-approval-decision{margin-top:20px}.sale-approval-decision h2{margin-top:0}.sale-approval-decision .field{margin:16px 0 8px}.sale-approval-decision textarea{width:100%;font:inherit;padding:12px;border:1px solid var(--line);border-radius:8px;resize:vertical}.sale-approval-decision .head-actions{margin-top:16px;flex-wrap:wrap}
+
+.top-actions .customer-market-filter{margin:0;min-width:190px;max-width:240px}.customer-market-filter>span{font-size:11px}.customer-market-filter select{min-height:42px;width:100%}
+@media(max-width:540px){.top-actions .customer-market-filter{min-width:140px;max-width:none;flex:1 1 160px}}

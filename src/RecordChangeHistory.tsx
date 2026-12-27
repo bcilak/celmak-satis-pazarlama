@@ -1,0 +1,10 @@
+import {useEffect,useState} from 'react';
+import {useRemoteResource} from './useRemoteResource';
+import {auditActionLabel} from './auditPresentation';
+function changeRows(before:unknown,after:unknown){const a=(before||{}) as Record<string,string>,b=(after||{}) as Record<string,string>;return Object.keys(b).filter(k=>a[k]!==b[k]).map(label=>({label,before:a[label]??'—',after:b[label]??'—'}));}
+type Entry={id:number;action:string;actor:string;actorEmail?:string;createdAt:string;reason?:string;confirmed:number;before:unknown;after:unknown};
+export function RecordChangeHistory({path}:{path:string}){
+ const [open,setOpen]=useState(false);const {data,error,loading,reload}=useRemoteResource<Entry[]>(open?path+'/change-history':null);
+ useEffect(()=>{const refresh=()=>reload();window.addEventListener('celmak-record-changed',refresh);return ()=>window.removeEventListener('celmak-record-changed',refresh);},[reload]);
+ return <section className="panel"><button type="button" className="mini-btn" aria-expanded={open} onClick={()=>setOpen(!open)}>Değişiklik geçmişi {open?'▴':'▾'}</button>{open&&<><p>Son 100 işlem. Eski kayıtlarda gerekçe veya ayrıntılı önceki değer bulunmayabilir.</p>{loading&&<p>Yükleniyor…</p>}{error&&<p role="alert">{error} <button onClick={reload}>Yeniden dene</button></p>}{data?.length===0&&<p>Bu kayıt için işlem geçmişi bulunmuyor.</p>}{data?.map(row=><article key={row.id}><h3>{auditActionLabel(row.action)}</h3><p>{row.actor||'Sistem'} {row.actorEmail&&' · '+row.actorEmail} · {new Intl.DateTimeFormat('tr-TR',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Istanbul'}).format(new Date(row.createdAt.replace(' ','T')+'Z'))}</p><p><strong>Gerekçe:</strong> {row.reason||'Bu eski işlemde ayrıca kaydedilmemiş.'}{!!row.confirmed&&' · Kullanıcı onayı alındı'}</p>{changeRows(row.before,row.after).length>0&&<div style={{overflowX:'auto'}}><table><thead><tr><th>Alan</th><th>Önce</th><th>Sonra</th></tr></thead><tbody>{changeRows(row.before,row.after).map(x=><tr key={x.label}><td>{x.label}</td><td>{x.before}</td><td>{x.after}</td></tr>)}</tbody></table></div>}</article>)}</>}</section>;
+}

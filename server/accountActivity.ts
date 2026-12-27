@@ -3,7 +3,7 @@ import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 export type ActivityFilters = {customerPredicate?:string;scope?:"REAL"|"TEST"|"ALL";market?:"ALL"|"DOMESTIC"|"FOREIGN";orderKind?:"ALL"|"MACHINE"|"SPARE_PART";customerId?:number;from?:string;to?:string;kind?:string;method?:string;search?:string;page:number};
 export function accountActivity(db:DatabaseSync, filter:ActivityFilters, exportAll=false) {
   db.function("activity_search",{deterministic:true},value=>normalizeSearch(String(value??"")));
-  const customerWhere=filter.customerId ? "WHERE at.customer_id=?" : "";
+  const customerWhere="WHERE at.company=current_company()"+(filter.customerId ? " AND at.customer_id=?" : "");
   const params:SQLInputValue[]=filter.customerId ? [filter.customerId] : [];
   const ledger=`SELECT at.*, ROUND(SUM(at.debit-at.credit) OVER (PARTITION BY at.customer_id ORDER BY at.transaction_date,at.id),2) runningBalance FROM account_transactions at ${customerWhere}`;
   const cte=`WITH ledger AS (${ledger}), events AS (
@@ -30,14 +30,14 @@ export function accountActivity(db:DatabaseSync, filter:ActivityFilters, exportA
       sh.status,u.name,u.email,c.is_foreign,c.country,s.order_kind
     FROM shipment_items shi JOIN shipments sh ON sh.id=shi.shipment_id JOIN sale_items si ON si.id=shi.sale_item_id
     JOIN sales s ON s.id=sh.sale_id JOIN customers c ON c.id=sh.customer_id JOIN products p ON p.id=shi.product_id LEFT JOIN users u ON u.id=sh.created_by
-    ${filter.customerId ? "WHERE sh.customer_id="+filter.customerId : ""}
+    WHERE sh.company=current_company() ${filter.customerId ? "AND sh.customer_id="+filter.customerId : ""}
     UNION ALL
     SELECT 'I-'||im.id,im.movement_date,'INSTRUMENT',c.id,c.code,c.name,
       COALESCE(im.note,'')||CASE WHEN im.counterparty IS NOT NULL THEN ' · '||im.counterparty ELSE '' END,'INSTRUMENT_STATUS',0,0,NULL,
       ni.instrument_type,ni.currency,ni.amount,ni.exchange_rate,s.id,s.number,NULL,NULL,ni.id,ni.number,NULL,NULL,NULL,NULL,NULL,im.to_status,u.name,u.email,c.is_foreign,c.country,s.order_kind
     FROM instrument_movements im JOIN negotiable_instruments ni ON ni.id=im.instrument_id JOIN customers c ON c.id=ni.customer_id
     LEFT JOIN sales s ON s.id=ni.sale_id LEFT JOIN users u ON u.id=im.created_by
-    ${filter.customerId ? "WHERE ni.customer_id="+filter.customerId : ""}
+    WHERE ni.company=current_company() ${filter.customerId ? "AND ni.customer_id="+filter.customerId : ""}
   )`;
   const scope=`(${filter.customerPredicate||'1=1'}) AND (${filter.scope === "ALL" ? "1=1" : `is_test=${filter.scope === "TEST" ? 1 : 0}`}) AND (${filter.market==="FOREIGN"?"is_foreign=1":filter.market==="DOMESTIC"?"is_foreign=0":"1=1"})`;
   const conditions:string[]=[`customerId IN (SELECT id FROM customers WHERE ${scope})`];
@@ -57,7 +57,7 @@ export function accountActivity(db:DatabaseSync, filter:ActivityFilters, exportA
   const quantities=db.prepare(cte+` SELECT UPPER(TRIM(COALESCE(NULLIF(TRIM(unit),''),'ADET'))) unit,ROUND(SUM(quantity),4) quantity FROM events`+where+(where?' AND':' WHERE')+` kind='SHIPMENT' AND status='DELIVERED' GROUP BY UPPER(TRIM(COALESCE(NULLIF(TRIM(unit),''),'ADET')))`).all(...params);
   const balanceParams:SQLInputValue[]=[];
   const balanceCustomer=(filter.customerId ? 'customer_id=?' : '1=1')+` AND customer_id IN (SELECT id FROM customers WHERE ${scope})`;if(filter.customerId)balanceParams.push(filter.customerId);
-  const opening=filter.from ? (db.prepare(`SELECT ROUND(COALESCE(SUM(debit-credit),0),2) balance FROM account_transactions WHERE ${balanceCustomer} AND transaction_date<?`).get(...balanceParams,filter.from) as {balance:number}).balance : 0;
-  const closing=(db.prepare(`SELECT ROUND(COALESCE(SUM(debit-credit),0),2) balance FROM account_transactions WHERE ${balanceCustomer}${filter.to?' AND transaction_date<=?':''}`).get(...balanceParams,...(filter.to?[filter.to]:[])) as {balance:number}).balance;
+  const opening=filter.from ? (db.prepare(`SELECT ROUND(COALESCE(SUM(debit-credit),0),2) balance FROM account_transactions WHERE company=current_company() AND ${balanceCustomer} AND transaction_date<?`).get(...balanceParams,filter.from) as {balance:number}).balance : 0;
+  const closing=(db.prepare(`SELECT ROUND(COALESCE(SUM(debit-credit),0),2) balance FROM account_transactions WHERE company=current_company() AND ${balanceCustomer}${filter.to?' AND transaction_date<=?':''}`).get(...balanceParams,...(filter.to?[filter.to]:[])) as {balance:number}).balance;
   return {rows,summary:{...summary,opening,closing,quantities},page,pageSize:50};
 }

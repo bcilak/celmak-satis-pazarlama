@@ -108,7 +108,7 @@ export function CustomerPicker({
               onMouseDown={(e) => { e.preventDefault(); choose(c); }}
               onMouseEnter={() => setActive(index)}
             >
-              <span><b>{c.name}{c.active===0?" · Pasif":""}</b><small>{[c.code, [c.district, c.city].filter(Boolean).join(" / "), tags(c)].filter(Boolean).join(" · ")}</small></span>
+              <span><b>{c.name}{c.active===0?" · Pasif":""}</b><small>{[c.code,c.isForeign?`Yurt dışı${c.country?' · '+c.country:''}`:'Yurt içi', [c.district, c.city].filter(Boolean).join(" / "), tags(c)].filter(Boolean).join(" · ")}</small></span>
               <em className={c.balance > 0.009 ? "debt" : c.balance < -0.009 ? "credit" : ""}>{c.balance > 0.009 ? `Borç ${money(c.balance)}` : c.balance < -0.009 ? `Avans ${money(-c.balance)}` : "Bakiye yok"}</em>
             </li>
           ))}

@@ -24,6 +24,10 @@ try{
  globalThis.fetch=async(url)=>{assert.equal(url,'/api/sales');return Response.json([]);};await api('/sales');
  globalThis.fetch=async(url)=>{assert.equal(url,'/api/account-activity?scope=REAL');return Response.json([]);};await api('/account-activity?scope=ALL');
  globalThis.fetch=async(url)=>{assert.equal(url,'/api/customers/1/test-status');return Response.json({});};await api('/customers/1/test-status',{method:'PUT',body:'{}'});
+ window.location={search:'?market=FOREIGN&orderKind=SPARE_PART'};
+ globalThis.fetch=async(url)=>{assert.equal(url,'/api/dashboard?market=FOREIGN&orderKind=SPARE_PART');return Response.json({});};await api('/dashboard');
+ globalThis.fetch=async(url)=>{assert.equal(url,'/api/payment-alerts?market=FOREIGN');return Response.json({});};await api('/payment-alerts');
+ delete window.location;
  delete globalThis.sessionStorage;
  const cancelled=new DOMException('cancelled','AbortError');globalThis.fetch=async()=>{throw cancelled;};await assert.rejects(api('/test'),error=>error===cancelled);
  console.log('PASS: JSON/file API responses, download errors, session expiry, credentials, offline and cancellation');

@@ -187,3 +187,35 @@ td a, .audit-list a { color: #b40026; text-underline-offset: 3px; }
 .receipt-history{margin:18px 0}.receipt-reversal-form{padding:20px;margin:0 20px 20px;border:1px solid #f0c4cf;border-radius:8px;background:#fff6f8}.receipt-reversal-form h3{margin-top:0}.receipt-reversal-form .head-actions{margin-top:14px}
 
 .list-load-status{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:14px 0;padding:14px 18px}.list-load-status .mini-btn{flex-shrink:0}
+
+.quote-document{max-width:1050px;margin:20px auto}.quote-document header{border-bottom:3px solid #d80032;padding-bottom:16px}.quote-document footer{border-top:1px solid #ddd;margin-top:28px;padding-top:12px}.quote-document table{width:100%}.quote-document p{overflow-wrap:anywhere}
+@media print{body:has(.quote-document) .sidebar,body:has(.quote-document) .topbar,body:has(.quote-document) .no-print{display:none!important}.quote-document{box-shadow:none;border:0;margin:0;padding:0;max-width:none}.quote-document tr{break-inside:avoid}}
+.export-photos{display:flex;flex-wrap:wrap;gap:16px}.export-photos figure{margin:12px 0;padding:12px;border:1px solid var(--border,#ddd);border-radius:10px;max-width:260px}.export-photos img{width:220px;height:150px;object-fit:contain}.export-bank{padding:18px 0;border-bottom:1px solid #ddd;margin-bottom:14px}.export-check{display:inline-flex;gap:8px;align-items:center;margin:8px 18px 8px 0}.export-preview{width:100%;height:850px;border:1px solid #ddd;background:white}.export-actions{padding:20px;background:#fff;border:1px solid #ddd;border-radius:10px;margin:16px 0}.export-preview + section{margin-top:20px}fieldset{min-width:0;border:0;padding:0} .export-bank .field{margin-bottom:10px}
+
+/* The shared summary uses the corporate white surface: text must not inherit the old dark theme. */
+.summary-card { color:var(--ink); min-width:0; max-width:100%; }
+.summary-card h3 { color:var(--ink); overflow-wrap:anywhere; }
+.summary-card>div { color:#555660; gap:12px; align-items:baseline; min-width:0; }
+.summary-card>div>span { min-width:0; overflow-wrap:anywhere; }
+.summary-card>div b { color:var(--ink); flex-shrink:0; font-variant-numeric:tabular-nums; }
+.summary-card .total b { color:#b30025; }
+.summary-card>small { color:#646570; }
+.summary-card .full { background:var(--brand); color:#fff; white-space:normal; }
+.form-layout,.form-main,.section-content { min-width:0; }
+.form-main { container-type:inline-size; }
+.order-market-tabs { display:flex; gap:8px; flex-wrap:wrap; margin:12px 0; }
+.order-market-tabs button { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:11px 14px; border:1px solid var(--line); border-radius:7px; background:#fff; color:var(--ink); cursor:pointer; }
+.order-market-tabs button.active { background:var(--brand-soft); border-color:var(--brand); color:#a30024; font-weight:700; }
+.order-market-tabs button small { font-size:11px; color:#555660; }
+.order-market-hint { font-size:12px; color:#555660; }
+@media(max-width:1400px) { .form-layout { grid-template-columns:minmax(0,1fr); } .summary-card { position:static; } }
+@container(max-width:700px) { .selected-lines>div { grid-template-columns:minmax(0,1fr) auto; gap:12px; } .selected-lines>div>span { grid-column:1 / -1; } .product-picker { grid-template-columns:minmax(0,1fr); } }
+@media(max-width:480px) { .summary-card>div { flex-wrap:wrap; } .summary-card>div b { margin-left:auto; } }
+
+.trailer-configurator{background:#fcfcfd;border:1px solid #e2e2e8;padding:20px;border-radius:12px}
+.trailer-spec-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:14px 0}.trailer-spec-grid>div{padding:12px;background:#fff;border:1px solid var(--line);border-radius:8px}.trailer-spec-grid small{display:block;color:var(--muted);font-size:11px}.trailer-spec-grid b{display:block;margin-top:5px;font-size:13px;overflow-wrap:anywhere}
+.trailer-reference{font-size:12px;color:#555660;padding:12px 0}.trailer-reference summary{cursor:pointer;font-weight:600}.trailer-reference ul{columns:2;padding-left:18px;line-height:1.8}
+.trailer-selection-bar{display:flex;gap:12px;justify-content:space-between;align-items:center;padding:12px 0;font-size:13px}.trailer-selected-chips{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:12px}.trailer-selected-chips>span{display:flex;gap:8px;align-items:center;background:#fff0f3;color:#9e1733;border:1px solid #f1cad3;padding:6px 10px;border-radius:20px;font-size:11px}.trailer-selected-chips button{border:0;background:none;color:inherit;cursor:pointer;font-size:17px}
+.trailer-option-groups{display:grid;gap:10px;margin:12px 0}.trailer-option-group{border:1px solid var(--line);border-radius:8px;background:#fff;padding:0 14px}.trailer-option-group>summary{padding:13px 0;cursor:pointer;font-size:13px;font-weight:700}.trailer-option-group>summary small{float:right;font-size:11px;font-weight:400;color:#73747e;margin-left:12px}.trailer-option-group .trailer-option-grid{grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;margin:0 0 12px}.trailer-option-grid label{padding:10px;border-radius:6px;background:#f7f7f9;font-size:12px;line-height:1.5}.trailer-option-grid label.selected{background:#fff0f3;color:#9f1330}.trailer-option-grid input{margin-top:3px;flex-shrink:0}.trailer-example-price{font-size:11px;color:#73747e}.trailer-option-search{max-width:440px}
+.order-next-steps{padding:20px;margin:16px 0}.order-next-steps h2{margin:0 0 8px;font-size:17px}.order-step-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-top:16px}.order-step{border:1px solid var(--line);border-radius:9px;padding:15px;background:#fafafa}.order-step h3{margin:0 0 9px;font-size:14px}.order-step p{font-size:12px;line-height:1.6;color:#646570}.order-step .mini-btn{margin:4px 4px 4px 0;display:inline-flex}.order-step.done{border-color:#bcdbca;background:#f5faf7}.order-step .step-state{font-size:11px;font-weight:700;color:#51545d}
+@media(max-width:650px){.trailer-reference ul{columns:1}.trailer-option-group>summary small{float:none;display:block;margin:5px 0 0}.trailer-option-group .trailer-option-grid{grid-template-columns:1fr}}

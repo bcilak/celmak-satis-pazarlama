@@ -32,6 +32,12 @@ try{
  assert.equal(ledger.transactions.find(x=>x.sourceType==='SALE'&&x.sourceId===spare.id).target,`/satislar/${spare.id}`);
  db.prepare("INSERT INTO notifications(user_id,title,message,link) VALUES (?,'Historical record','Site fixture',?)").run(staff.id,`/satislar/${main.id}`);
  assert.equal((await call('/notifications','GET',undefined,staff.id)).items[0].link,null);
+ assert.equal((await call('/dashboard','GET',undefined,staff.id)).notifications[0].link,null);
+ const mainAlert=Number(db.prepare("INSERT INTO payment_schedules(sale_id,sequence_no,payment_type,due_date,amount) VALUES(?,99,'BANK_TRANSFER','2020-01-01',10)").run(main.id).lastInsertRowid);
+ const spareAlert=Number(db.prepare("INSERT INTO payment_schedules(sale_id,sequence_no,payment_type,due_date,amount) VALUES(?,99,'BANK_TRANSFER','2020-01-01',10)").run(spare.id).lastInsertRowid);
+ const scopedAlerts=await call('/payment-alerts','GET',undefined,staff.id);
+ assert.ok(scopedAlerts.items.some(i=>i.id===spareAlert));assert.ok(!scopedAlerts.items.some(i=>i.id===mainAlert));
+
  const auditor=(await call('/admin/users','POST',{name:'Site audit fixture',email:'site-auditor@example.test',role:'AUDITOR',password:randomUUID()},admin,201)).id;
  db.prepare('UPDATE users SET must_change_password=0 WHERE id=?').run(auditor);
  await call(`/admin/users/${auditor}/permissions`,'PUT',{permissions:['APPROVALS']});

@@ -6,6 +6,13 @@ export function auditRecordLink(
   id: unknown,
   permissions: readonly string[],
 ): string | null {
+  if(kind==='company'&&permissions.includes('SALES')&&['CELMAK','CELPA'].includes(String(id)))return `/ihracat-ayarlar?company=${id}`;
+  if(['export_file','export_document','quote'].includes(kind)&&permissions.includes('SALES')){
+    const key=Number(id);if(!Number.isSafeInteger(key)||key<=0)return null;
+    const table=kind==='export_file'?'export_files':kind==='export_document'?'export_documents':'quotes';
+    const row=db.prepare(`SELECT company FROM ${table} WHERE id=?`).get(key);
+    return row?`/${kind==='export_file'?'ihracat-dosyalari':kind==='export_document'?'ihracat-belgeleri':'teklifler'}/${key}?company=${row.company}`:null;
+  }
   const key = Number(id);
   if (!Number.isSafeInteger(key) || key <= 0) return null;
   if(kind==='opening')kind='opening_balance';

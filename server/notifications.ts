@@ -1,3 +1,5 @@
+import {marketNotificationSql} from './marketAccess.ts';
+import {marketAccessOf,type MarketAccess} from '../src/marketAccess.ts';
 import {visibleNotificationSql} from "./realDataOnly.ts";
 import {permittedRecordTarget,type ResponsibilityScope} from "./responsibility.ts";
 import { db } from "./database.ts";
@@ -28,11 +30,11 @@ export function notificationFeed(
   userId: number,
   limit: number,
   permissions: readonly string[] = ["SALES"],
-  user:{id:number;responsibilityScope?:ResponsibilityScope}={id:userId},
+  user:{marketAccess?:MarketAccess;id:number;responsibilityScope?:ResponsibilityScope}={id:userId},
 ) {
   const rows = db
     .prepare(
-      `SELECT * FROM notifications n WHERE n.user_id=? AND ${visibleNotificationSql()} ORDER BY n.id DESC LIMIT ?`,
+      `SELECT * FROM notifications n WHERE n.user_id=? AND ${visibleNotificationSql()} AND ${marketNotificationSql(marketAccessOf(user))} ORDER BY n.id DESC LIMIT ?`,
     )
     .all(userId, limit) as Notice[];
   return rows.map((n) => {

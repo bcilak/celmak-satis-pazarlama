@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+process.env.DATA_DIR=mkdtempSync(join(tmpdir(),'celmak-trailers-'));process.env.CELMAK_IN_PROCESS_TEST='true';
+const {app}=await import('../server/index.ts');const {db}=await import('../server/database.ts');
+const {snapshotTrailer,trailerProfiles,trailerInput}=await import('../src/trailerConfigurations.ts');
+const {prepareOrderCopy}=await import('../src/orderCopy.ts');
+const {createLocalFetch}=await import('./in-process-api.mjs');const fetch=createLocalFetch(app);
+async function call(path,method='GET',body,status=200,user=2){const r=await fetch('http://local/api'+path,{method,headers:{'content-type':'application/json','x-user-id':String(user)},body:body===undefined?undefined:JSON.stringify(body)});const d=await r.json();assert.equal(r.status,status,JSON.stringify(d));return d;}
+try{
+ assert.equal(trailerProfiles.length,11);
+ const single=trailerProfiles.find(p=>p.id==='single-4'),pool=trailerProfiles.find(p=>p.id==='pool-20');
+ assert.ok(single.options.some(o=>o.id==='threeWay'));assert.ok(!pool.options.some(o=>o.id==='threeWay'));assert.ok(pool.standards.some(s=>s.includes('Water tank')));assert.ok(!pool.options.some(o=>o.id==='water'));
+ const config={profileId:'single-4',options:['airBrake','threeWay'],notes:'Fixture special request'};
+ const snap=JSON.parse(snapshotTrailer(config,'ÇE 4T',true));assert.ok(!snap.standards.some(s=>s.includes('Hydraulic brake')||s.includes('Rear tipping')));assert.ok(snap.specs.includes('Taban / Floor: 4 mm'));
+ assert.throws(()=>snapshotTrailer({...config,options:['tyre0','unknown']},'ÇE 4T',true));assert.throws(()=>snapshotTrailer(config,'ÇE 5T',true));assert.throws(()=>snapshotTrailer(config,'ÇE 4T',false));assert.throws(()=>snapshotTrailer({...config,options:['tent','tentMechanism']},'ÇE 4T',true));
+ const f=await call('/customers','POST',{name:'Trailer foreign fixture',isForeign:true,country:'Almanya',address:'Fixture buyer address'},201,1);const d=await call('/customers','POST',{name:'Trailer domestic fixture'},201,1);
+ const products=await call('/products');const p=products.find(p=>p.manufacturerModel==='ÇE 4T');const twenty=products.find(p=>p.manufacturerModel==='20 t havuz kasa tandem');assert.equal(twenty.exportConfigOnly,1);
+ const before=db.prepare('SELECT unit_price,technical_json FROM products WHERE id=?').get(p.id);
+ const base={customerId:f.id,formName:'Trailer seller',paymentMethod:'TERM',paymentTermDays:30,downPayment:0,shortfallPolicy:'OPEN_ACCOUNT',orderDate:'2026-12-01',orderKind:'MACHINE',currency:'EUR',exchangeRate:40};
+ const a={productId:p.id,quantity:2,unitPrice:7100,vatRate:20,trailerConfig:config};const b={...a,quantity:1,unitPrice:4500,trailerConfig:{...config,options:[]}};
+ await call('/sales','POST',{...base,customerId:d.id,items:[a]},400);
+ await call('/sales','POST',{...base,items:[a,a]},400);
+ await call('/sales','POST',{...base,items:[{...a,unitPrice:0}]},400);
+ await call('/sales','POST',{...base,items:[{...a,productId:twenty.id,trailerConfig:null}]},400);
+ const sale=await call('/sales','POST',{...base,items:[a,b]},201);
+ let doc=await call(`/sales/${sale.id}/detail`);assert.equal(doc.items.length,2);assert.equal(doc.sale.grandTotal,18700);assert.equal(doc.sale.vatTotal,0);assert.equal(doc.items[0].productId,doc.items[1].productId);assert.equal(JSON.parse(doc.items[0].trailerConfigJson).profileId,'single-4');
+ assert.deepEqual(db.prepare('SELECT unit_price,technical_json FROM products WHERE id=?').get(p.id),before,'Shared prices and dimensions unchanged');
+ const report=await call('/reports/products?from=2026-12-01&to=2026-12-27');const aggregate=report.rows.find(r=>r.productId===p.id&&r.customerId===f.id);assert.equal(aggregate.quantity,3);assert.equal(aggregate.orderCount,1);assert.equal(report.configurations.filter(r=>r.saleId===sale.id).length,2);
+ const copy=prepareOrderCopy(doc,[f.id],'2026-12-27',[]);assert.equal(copy.lines.length,2);assert.deepEqual(copy.lines[0].trailerConfig,config);assert.notEqual(copy.lines[0].lineKey,copy.lines[1].lineKey);
+ // Omitted configuration in a price-only amendment is retained. Physical changes are audited even with zero difference.
+ const revise=items=>({amendmentDate:'2026-12-02',reason:'Trailer fixture revision',settlement:'OPEN_ACCOUNT',items});
+ const lines=doc.items.map(i=>({saleItemId:i.id,productId:i.productId,quantity:i.quantity,unitPrice:i.lineTotal/i.quantity,vatRate:0}));
+ await call(`/sales/${sale.id}/amendments`,'POST',revise(lines.map((i,n)=>({...i,unitPrice:n===0?7200:i.unitPrice}))),201);
+ doc=await call(`/sales/${sale.id}/detail`);assert.deepEqual(trailerInput(doc.items[0].trailerConfigJson),config);
+ await call(`/sales/${sale.id}/amendments`,'POST',revise(doc.items.map((i,n)=>({...lines[n],unitPrice:i.lineTotal/i.quantity,trailerConfig:n===0?{...config,options:['airBrake']}:trailerInput(i.trailerConfigJson)}))),201);
+ doc=await call(`/sales/${sale.id}/detail`);assert.ok(doc.amendments[0].changes[0].oldConfig!==doc.amendments[0].changes[0].newConfig);
+ const shipment=await call('/shipments','POST',{saleId:sale.id,plannedDate:'2026-12-03',deliveryAddress:'Trailer fixture',items:[{saleItemId:doc.items[0].id,quantity:1}]},201);
+ const shipmentDoc=await call(`/shipments/${shipment.id}`);assert.ok(shipmentDoc.items[0].trailerConfigJson);
+ await call(`/sales/${sale.id}/amendments`,'POST',revise(doc.items.map(i=>({saleItemId:i.id,productId:i.productId,quantity:i.quantity,unitPrice:i.lineTotal/i.quantity,vatRate:0,trailerConfig:i.id===doc.items[0].id?config:trailerInput(i.trailerConfigJson)}))),409);
+ const exportFile=await call('/export-files','POST',{customerId:f.id,currency:'EUR',title:'Trailer export fixture',saleIds:[sale.id],quoteId:null,quoteRevision:null},201);
+ const dossier=await call(`/export-files/${exportFile.id}`);assert.ok(dossier.saleItems[0].description.includes('Air brake'));assert.ok(dossier.saleItems[0].description.includes('Payload: 4 t'));assert.ok(!dossier.saleItems[1].description.includes('Air brake'));
+ const {defaultTemplate}=await import('../src/exportTypes.ts');
+ const settings=await call('/export-settings');const issuer={...settings.profile.data,legalName:'Trailer issuer fixture',address:'Fixture address',confirmed:true};const templates=Object.fromEntries(['PROFORMA','INVOICE','PACKING'].map(t=>[t,{...defaultTemplate(t),showHS:false,showBank:false}]));
+ await call('/export-settings','PUT',{expectedVersion:0,profile:issuer,templates});
+ const payload={type:'INVOICE',documentNumber:'',date:'2026-12-27',invoiceReference:'',issuer,buyer:dossier.buyer,consignee:'',deliveryType:'EXW',deliveryPlace:'Factory',loadingPlace:'Turkey',destination:'Germany',deliveryDate:'',truckPlate:'',containerNumber:'',sealNumber:'',paymentTerms:dossier.paymentTerms,bankId:'',freight:0,insurance:0,discount:0,overrideReason:'',notes:'',packingConfirmed:false,shipmentIds:[],items:dossier.saleItems,packages:[],template:templates.INVOICE};
+ const invoice=await call(`/export-files/${exportFile.id}/documents`,'POST',{expectedRevision:0,payload},201);const invoiceDoc=await call(`/export-documents/${invoice.id}`);assert.ok(invoiceDoc.html.includes('Air brake'));
+ await call(`/export-documents/${invoice.id}/issue`,'POST',{expectedRevision:1,note:'Trailer fixture'});
+ assert.throws(()=>db.prepare('UPDATE sale_items SET trailer_config_json=NULL WHERE id=?').run(doc.items[1].id),/ihracat/);
+ const foreignTwenty=await call('/sales','POST',{...base,items:[{...a,productId:twenty.id,trailerConfig:{profileId:'pool-20',options:[],notes:''}}]},201);assert.ok(foreignTwenty.id);
+ assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
+ console.log('PASS: eleven foreign profiles, canonical options, manual prices, variant lines, unified reporting, copy/amendments, shipment snapshot and physical-history protection.');
+}finally{db.close();rmSync(process.env.DATA_DIR,{recursive:true,force:true});}

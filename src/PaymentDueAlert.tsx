@@ -8,12 +8,16 @@ import { money, paymentMethodLabels, type User } from "./types";
 type Feed = {today:string;checkedAt:string;dueCount:number;overdueCount:number;dueTotal:number;overdueTotal:number;items:{id:number;saleId:number;saleNumber:string;customerId:number;customerName:string;dueDate:string;currency:string;paymentType:string;remaining:number;tryAmount:number}[]};
 const dateText=(value:string)=>value.split("-").reverse().join(".");
 export function PaymentDueAlert({user}:{user:User}) {
+  const {search}=useLocation();
+  return <PaymentDueAlertContent key={search} user={user}/>;
+}
+function PaymentDueAlertContent({user}:{user:User}) {
   const allowed=["SALES","RECEIPTS"].some(p=>user.permissions?.includes(p));
   const [feed,setFeed]=useState<Feed|null>(null);
   const [error,setError]=useState(false);
   const [expanded,setExpanded]=useState(false);
   const [retry,setRetry]=useState(0);
-  const {pathname}=useLocation();
+  const {pathname,search}=useLocation();
   useEffect(()=>{
     if(!allowed)return;
     let active=true;
@@ -28,7 +32,7 @@ export function PaymentDueAlert({user}:{user:User}) {
     window.addEventListener("focus",visible);
     document.addEventListener("visibilitychange",visible);
     return ()=>{active=false;pending?.abort();clearInterval(tick);window.removeEventListener("focus",visible);document.removeEventListener("visibilitychange",visible);};
-  },[allowed,pathname,retry]);
+  },[allowed,pathname,search,retry]);
   useEffect(()=>{
     if(!allowed)return;
     const original=document.title;

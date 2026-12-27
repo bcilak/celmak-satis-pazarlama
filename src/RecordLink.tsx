@@ -1,9 +1,9 @@
 import {BusinessNavLink as NavLink} from "./BusinessFilterControls";
-import { createContext, useContext, type ReactNode } from "react";
+import type {ReactNode} from "react";
+import {NavigationUser,useNavigationUser} from "./navigationUser";
 import { recordLink } from "./recordLinks";
 import type { User } from "./types";
 
-const NavigationUser = createContext<User | null>(null);
 export function RecordNavigationProvider({
   user,
   children,
@@ -25,7 +25,7 @@ export function RecordLink({
   id: unknown;
   children: ReactNode;
 }) {
-  const user = useContext(NavigationUser);
+  const user = useNavigationUser();
   const permissions =
     user?.role === "ADMIN"
       ? [

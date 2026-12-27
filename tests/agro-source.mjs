@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync} from 'node:fs';import {tmpdir} from 'node:os';import {join,resolve} from 'node:path';
+import {build} from 'esbuild';import {Module} from 'node:module';import {createElement} from 'react';import {renderToStaticMarkup} from 'react-dom/server';import {MemoryRouter} from 'react-router-dom';
+import {businessApiPath,businessLink,businessQuery} from '../src/businessFilters.ts';
+process.env.DATA_DIR=mkdtempSync(join(tmpdir(),'celmak-agro-'));process.env.CELMAK_IN_PROCESS_TEST='true';
+const {app}=await import('../server/index.ts');const {db,migrate}=await import('../server/database.ts');
+const {createLocalFetch}=await import('./in-process-api.mjs');const fetch=createLocalFetch(app);
+async function call(path,method='GET',body,user=2,status=200){const r=await fetch('http://local/api'+path,{method,headers:{'content-type':'application/json','x-user-id':String(user)},body:body===undefined?undefined:JSON.stringify(body)});const data=await r.json();assert.equal(r.status,status,JSON.stringify(data));return data;}
+try{
+ assert.equal(businessQuery('?leadSource=AGRO&market=FOREIGN').get('leadSource'),'AGRO');assert.equal(businessQuery('?leadSource=INVALID').get('leadSource'),null);
+ assert.equal(businessApiPath('/dashboard','?leadSource=AGRO'),'/dashboard?leadSource=AGRO');assert.equal(new URL(businessLink('/satislar','?leadSource=AGRO'),'http://local').searchParams.get('leadSource'),'AGRO');
+ const agro=await call('/customers','POST',{name:'Agro domestic fixture',isAgro:true},1,201);
+ const other=await call('/customers','POST',{name:'Other source fixture'},1,201);
+ const foreign=await call('/customers','POST',{name:'Agro foreign fixture',isAgro:true,isForeign:true,country:'Almanya'},1,201);
+ await call('/customers','POST',{name:'Agro without orders fixture',isAgro:true},1,201);
+ const archived=await call('/customers','POST',{name:'Archived source fixture'},1,201);await call(`/customers/${archived.id}`,'DELETE');
+ await call(`/customers/${archived.id}/agro-source`,'PUT',{isAgro:true,expectedIsAgro:false});
+ const part=await call('/products/custom','POST',{name:'Agro spare fixture',orderKind:'SPARE_PART',vatRate:20},1,201);
+ const machine=(await call('/products')).find(p=>p.partCategory==='MACHINE');
+ const sale=async(customerId,price,kind='SPARE_PART',currency='TRY',exchangeRate=1)=>call('/sales','POST',{customerId,orderKind:kind,currency,exchangeRate,formName:'Source fixture',orderDate:'2026-12-01',paymentMethod:'TERM',shortfallPolicy:'OPEN_ACCOUNT',paymentTermDays:30,downPayment:0,items:[{productId:kind==='MACHINE'?machine.id:part.id,quantity:1,unitPrice:price,vatRate:20}]},1,201);
+ const first=await sale(agro.id,120);await sale(other.id,300);await sale(foreign.id,200,'MACHINE','USD',40);
+ const doc=await call(`/sales/${first.id}/detail`);
+ const shipment=await call('/shipments','POST',{saleId:first.id,plannedDate:'2026-12-01',deliveryAddress:'Source test delivery',items:[{saleItemId:doc.items[0].id,quantity:1}]},2,201);
+ await call(`/shipments/${shipment.id}/status`,'POST',{status:'DELIVERED',actualDate:'2026-12-01',recipientName:'Source recipient'});
+ await call(`/sales/${first.id}/returns`,'POST',{returnDate:'2026-12-02',reason:'Agro partial return',items:[{saleItemId:doc.items[0].id,quantity:0.5}]},2,201);
+ const report=await call('/reports/agro?from=2026-01-01&to=2026-12-31');
+ assert.equal(report.summary.customers,4);assert.equal(report.summary.orderingCustomers,2);assert.equal(report.summary.orders,2);assert.equal(report.summary.netSalesTry,8050);assert.equal(report.summary.returnsTry,60);
+ const filtered=await call('/sales?leadSource=AGRO');assert.equal(filtered.length,2);assert.ok(filtered.every(s=>s.customerId!==other.id));
+ assert.equal((await call('/sales?leadSource=OTHER')).length,1);
+ const products=await call('/reports/products?leadSource=AGRO&from=2026-01-01&to=2026-12-31');assert.ok(products.rows.every(r=>[agro.id,foreign.id].includes(r.customerId)));assert.ok(products.rows.every(r=>r.isAgro===1));
+ const activity=await call('/account-activity?leadSource=AGRO');assert.ok(activity.rows.every(r=>r.customerId!==other.id));
+ assert.equal((await call('/shipments?leadSource=AGRO')).length,1);
+ await call('/sales?leadSource=INVALID','GET',undefined,2,400);
+ const finances=()=>JSON.stringify({balances:db.prepare('SELECT id,balance FROM customers ORDER BY id').all(),ledger:db.prepare('SELECT * FROM account_transactions ORDER BY id').all(),sales:db.prepare('SELECT * FROM sales ORDER BY id').all()});
+ const before=finances();await call(`/customers/${other.id}/agro-source`,'PUT',{isAgro:true,expectedIsAgro:false});assert.equal(finances(),before);
+ assert.equal((await call('/reports/agro?from=2026-01-01&to=2026-12-31')).summary.netSalesTry,8300,'Current source tags intentionally include historical sales');
+ await call(`/customers/${other.id}/agro-source`,'PUT',{isAgro:false,expectedIsAgro:false},2,409);
+ await call(`/customers/${other.id}`,'PUT',{name:'Other source renamed'});assert.equal((await call(`/customers/${other.id}`)).customer.isAgro,1,'An update omitting the source must preserve it');
+ await call(`/customers/${other.id}/agro-source`,'PUT',{isAgro:false,expectedIsAgro:true});assert.equal(finances(),before,'Tag and card edits leave all financial records intact');
+ const foreignUser=Number(db.prepare("INSERT INTO users(name,role,email,responsibility_scope) VALUES('Foreign source','SALES','source-foreign@example.test','FOREIGN')").run().lastInsertRowid);
+ const scoped=await call('/reports/agro?from=2026-01-01&to=2026-12-31','GET',undefined,foreignUser);assert.equal(scoped.summary.netSalesTry,8000);assert.ok(scoped.rows.every(r=>r.isForeign===1));
+ await call(`/customers/${agro.id}/agro-source`,'PUT',{isAgro:false,expectedIsAgro:true},foreignUser,403);
+ assert.ok(db.prepare("SELECT COUNT(*) n FROM audit_logs WHERE action='CUSTOMER_AGRO_SOURCE_CHANGED'").get().n>=3);
+ migrate();assert.equal(db.prepare('SELECT is_agro FROM customers WHERE id=?').get(agro.id).is_agro,1);
+ // Check the actual report HTML, including the cost comparison and non-profit wording.
+ const result=await build({entryPoints:['src/AgroReport.tsx'],bundle:true,write:false,format:'cjs',platform:'node',jsx:'automatic',external:['react','react-dom','react-router-dom'],loader:{'.jpg':'dataurl'},define:{'import.meta.env':'{}'},plugins:[{name:'agro-fixture',setup(build){build.onLoad({filter:/useRemoteResource\.ts$/},()=>({contents:`export function useRemoteResource(){return {data:${JSON.stringify(report)},error:'',loading:false,reload(){}}}`,loader:'ts'}));}}]});
+ const compiled=new Module(resolve('tests/agro-report-render.cjs'));compiled.filename=resolve('tests/agro-report-render.cjs');compiled.paths=Module._nodeModulePaths(process.cwd());compiled._compile(result.outputFiles[0].text,compiled.filename);
+ const render=cost=>renderToStaticMarkup(createElement(MemoryRouter,{initialEntries:['/raporlar/agro?agroCost='+cost]},createElement(compiled.exports.AgroReport)));
+ const html=render(2000);assert.ok(html.includes('Agro katkısı'));assert.ok(html.includes('1 TL Agro ücretine karşılık'));assert.ok(html.includes('4,03 TL net satış'));assert.ok(html.includes('net kâr veya yatırım getirisi hesabı değildir'));assert.doesNotThrow(()=>render('Infinity'));
+ assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
+ console.log('PASS: Agro create/edit/archive tags, historical filters, source-preserving updates/migration, unchanged finances, scoped reports, VAT/returns/FX net sales, cost comparison and zero-profit claims.');
+}finally{db.close();rmSync(process.env.DATA_DIR,{recursive:true,force:true});}

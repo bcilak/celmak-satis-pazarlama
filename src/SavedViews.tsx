@@ -10,13 +10,13 @@ export function SavedViews({ userId }: { userId: number }) {
   const { pathname } = useLocation();
   const [params, setParams] = useSearchParams();
   const scope = "REAL";
-  const storageKey = `celmak-views:${userId}:${pathname}:${scope}`;
+  const storageKey = `celmak-views:${userId}:${pathname}:${scope}${params.get("company")==="CELPA"?":CELPA":""}`;
   return (
     <ViewControls
       key={storageKey}
       storageKey={storageKey}
       params={params}
-      apply={(query) => setParams(new URLSearchParams(query))}
+      apply={(query) => {const next=new URLSearchParams(query);if(params.has("company"))next.set("company",params.get("company")!);setParams(next);}}
     />
   );
 }

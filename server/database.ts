@@ -1,3 +1,6 @@
+import {changeContext} from './changeContext.ts'
+import {importCatalogPhotos} from './catalogPhotos.ts'
+import {currentCompany} from './companyContext.ts'
 import { retireDemoSpareParts } from './demo-parts.ts'
 import { machineCatalog } from './machine-catalog.ts'
 import { DatabaseSync } from 'node:sqlite'
@@ -14,6 +17,7 @@ mkdirSync(dataDir, { recursive: true })
 
 export const db = new DatabaseSync(resolve(dataDir, 'celmak.db'))
 db.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;')
+db.function('current_company',()=>currentCompany())
 
 export function transaction<T>(work: () => T): T {
   db.exec('BEGIN IMMEDIATE')
@@ -409,10 +413,32 @@ export function migrate() {
   addColumn('approvals', 'decided_by_email', 'TEXT')
   addColumn('audit_logs', 'actor_name', 'TEXT')
   addColumn('audit_logs', 'actor_email', 'TEXT')
+  addColumn('audit_logs', 'change_reason', 'TEXT')
+  addColumn('audit_logs', 'change_confirmed', 'INTEGER NOT NULL DEFAULT 0')
+  addColumn('audit_logs', 'record_company', 'TEXT')
   db.exec('CREATE INDEX IF NOT EXISTS account_transactions_reversal_idx ON account_transactions(reversal_of_id)')
   addColumn('check_advances', 'request_hash', 'TEXT')
   addColumn('negotiable_instruments', 'check_advance_id', 'INTEGER REFERENCES check_advances(id)')
 
+  addColumn('sale_items','trailer_config_json','TEXT')
+  addColumn('products','export_config_only','INTEGER NOT NULL DEFAULT 0')
+  addColumn('sales','foreign_payment_terms','TEXT')
+  addColumn('payment_schedules','foreign_condition',"TEXT NOT NULL DEFAULT ''")
+  addColumn('payment_schedules','foreign_row','INTEGER NOT NULL DEFAULT -1')
+  addColumn('payment_schedules','foreign_label',"TEXT NOT NULL DEFAULT ''")
+  addColumn('payment_schedules','due_basis',"TEXT NOT NULL DEFAULT 'FIXED'")
+  addColumn('payment_schedules','base_date',"TEXT NOT NULL DEFAULT ''")
+  addColumn('payment_schedules','term_days','INTEGER NOT NULL DEFAULT 0')
+  addColumn('payment_schedules','foreign_percent','REAL')
+  addColumn('payment_schedules','foreign_method',"TEXT NOT NULL DEFAULT ''")
+  addColumn('payment_schedules','expected_collection_date',"TEXT NOT NULL DEFAULT ''")
+  addColumn('payment_schedules','collection_note',"TEXT NOT NULL DEFAULT ''")
+  // Recover percentages only from the current explicit plan, never from money after advance allocation.
+  db.exec(`UPDATE payment_schedules AS ps SET foreign_percent=(SELECT CASE WHEN json_valid(s.foreign_payment_terms) THEN json_extract(s.foreign_payment_terms,'$.rows['||ps.foreign_row||'].percent') ELSE NULL END FROM sales s WHERE s.id=ps.sale_id) WHERE foreign_percent IS NULL AND foreign_row>=0 AND foreign_label<>''`)
+
+  // Empty due_date means event/date pending for export terms; never compare it as overdue.
+  addColumn('customers', 'is_agro', 'INTEGER NOT NULL DEFAULT 0 CHECK(is_agro IN (0,1))')
+  db.exec('CREATE INDEX IF NOT EXISTS customers_agro_idx ON customers(is_agro)')
   addColumn('customers', 'code_source', "TEXT NOT NULL DEFAULT 'AUTO'")
   addColumn('customers', 'external_system', 'TEXT')
   addColumn('customers', 'external_id', 'TEXT')
@@ -470,7 +496,12 @@ export function migrate() {
   addColumn('customers', 'district', 'TEXT')
   addColumn('customers', 'address', 'TEXT')
   addColumn('customers', 'tax_office', 'TEXT')
+  addColumn('users','market_access',"TEXT NOT NULL DEFAULT 'ALL' CHECK(market_access IN ('ALL','DOMESTIC','FOREIGN'))")
+  // Named account policy changes users only; customer/order/financial records are untouched.
+  db.prepare("UPDATE users SET market_access='FOREIGN' WHERE lower(email)='bulent@celmak.com'").run()
+  db.prepare("UPDATE users SET market_access='DOMESTIC' WHERE lower(email) IN ('serkan@celmak.com','zafer@celmak.com') OR lower(name) IN ('serkan kaça','zafer günday')").run()
   addColumn('users','responsibility_scope',"TEXT NOT NULL DEFAULT 'ALL' CHECK(responsibility_scope IN ('ALL','FOREIGN','SPARE_PART'))")
+  db.prepare("UPDATE users SET responsibility_scope='FOREIGN' WHERE lower(email)='bulent@celmak.com' AND role='SALES'").run()
   addColumn('sales','responsible_user_id','INTEGER REFERENCES users(id)')
   addColumn('sales','approval_required','INTEGER CHECK(approval_required IN (0,1))')
 
@@ -608,6 +639,105 @@ export function migrate() {
     response_json TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   )`)
+  for(const table of ['sales','receipts','negotiable_instruments','shipments','account_transactions','reconciliations','opening_balance_adjustments','advance_balance_adjustments','sale_returns','sale_amendments','check_advances']){
+    addColumn(table,'company',"TEXT NOT NULL DEFAULT 'CELMAK' CHECK(company IN ('CELMAK','CELPA'))")
+    db.exec(`CREATE INDEX IF NOT EXISTS ${table}_company_idx ON ${table}(company)`)
+  }
+  const ledgerSchema=db.prepare("SELECT sql FROM sqlite_master WHERE name='account_transactions'").get() as {sql:string}
+  if(!ledgerSchema.sql.includes('UNIQUE(company,source_type,source_id,transaction_type)')){
+    const objects=db.prepare("SELECT sql FROM sqlite_master WHERE tbl_name='account_transactions' AND type IN ('index','trigger') AND sql IS NOT NULL").all() as {sql:string}[]
+    db.exec('PRAGMA foreign_keys=OFF')
+    try{transaction(()=>{
+      db.exec(ledgerSchema.sql.replace(/CREATE TABLE\s+(?:IF NOT EXISTS\s+)?["`]?account_transactions["`]?/i,'CREATE TABLE account_transactions_company_new').replace(/UNIQUE\(source_type,source_id,transaction_type\)/,'UNIQUE(company,source_type,source_id,transaction_type)'))
+      db.exec('INSERT INTO account_transactions_company_new SELECT * FROM account_transactions')
+      db.exec('DROP TABLE account_transactions')
+      db.exec('ALTER TABLE account_transactions_company_new RENAME TO account_transactions')
+      for(const object of objects)db.exec(object.sql)
+      if(db.prepare('PRAGMA foreign_key_check').all().length)throw new Error('Company ledger migration failed')
+    })}finally{db.exec('PRAGMA foreign_keys=ON')}
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS account_transactions_company_customer_idx ON account_transactions(company,customer_id,transaction_date,id)')
+  db.exec(`CREATE TABLE IF NOT EXISTS quotes(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,number TEXT UNIQUE,
+    company TEXT NOT NULL CHECK(company IN ('CELMAK','CELPA')),
+    customer_id INTEGER NOT NULL REFERENCES customers(id),order_kind TEXT NOT NULL,
+    owner_id INTEGER NOT NULL REFERENCES users(id),current_revision INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'DRAFT',converted_sale_id INTEGER UNIQUE REFERENCES sales(id),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE TABLE IF NOT EXISTS quote_revisions(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,quote_id INTEGER NOT NULL REFERENCES quotes(id),
+    revision INTEGER NOT NULL,payload_json TEXT NOT NULL,created_by INTEGER NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE(quote_id,revision)
+  );
+  CREATE TABLE IF NOT EXISTS quote_events(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,quote_id INTEGER NOT NULL REFERENCES quotes(id),revision INTEGER NOT NULL,
+    status TEXT NOT NULL,actor_id INTEGER NOT NULL REFERENCES users(id),note TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE TRIGGER IF NOT EXISTS quote_revision_no_update BEFORE UPDATE ON quote_revisions BEGIN SELECT RAISE(ABORT,'Teklif sürümleri değiştirilemez');END;
+  CREATE TRIGGER IF NOT EXISTS quote_revision_no_delete BEFORE DELETE ON quote_revisions BEGIN SELECT RAISE(ABORT,'Teklif sürümleri silinemez');END;`)
+  addColumn('products','technical_json','TEXT')
+  addColumn('products','technical_version','INTEGER NOT NULL DEFAULT 0')
+  db.exec(`CREATE TABLE IF NOT EXISTS product_photos(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,product_id INTEGER NOT NULL REFERENCES products(id),
+    mime TEXT NOT NULL,data BLOB NOT NULL,hash TEXT NOT NULL,caption TEXT NOT NULL DEFAULT '',
+    active INTEGER NOT NULL DEFAULT 1,is_primary INTEGER NOT NULL DEFAULT 0,created_by INTEGER REFERENCES users(id),created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(product_id,hash)
+  );
+  CREATE TRIGGER IF NOT EXISTS product_photo_content_immutable BEFORE UPDATE OF data,mime,product_id,hash ON product_photos BEGIN SELECT RAISE(ABORT,'Görsel içeriği değiştirilemez');END;
+  CREATE TABLE IF NOT EXISTS export_profiles(company TEXT PRIMARY KEY,version INTEGER NOT NULL,data_json TEXT NOT NULL,updated_by INTEGER REFERENCES users(id),updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+  CREATE TABLE IF NOT EXISTS export_templates(company TEXT NOT NULL,type TEXT NOT NULL,version INTEGER NOT NULL,data_json TEXT NOT NULL,updated_by INTEGER REFERENCES users(id),PRIMARY KEY(company,type));
+  CREATE TABLE IF NOT EXISTS export_files(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,number TEXT UNIQUE,company TEXT NOT NULL CHECK(company IN ('CELMAK','CELPA')),
+    customer_id INTEGER NOT NULL REFERENCES customers(id),currency TEXT NOT NULL,title TEXT NOT NULL,
+    owner_id INTEGER NOT NULL REFERENCES users(id),quote_id INTEGER REFERENCES quotes(id),quote_revision INTEGER,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE TABLE IF NOT EXISTS export_file_sales(file_id INTEGER NOT NULL REFERENCES export_files(id),sale_id INTEGER NOT NULL REFERENCES sales(id),PRIMARY KEY(file_id,sale_id));
+  CREATE TABLE IF NOT EXISTS export_documents(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,file_id INTEGER NOT NULL REFERENCES export_files(id),company TEXT NOT NULL,
+    type TEXT NOT NULL CHECK(type IN ('PROFORMA','INVOICE','PACKING')),number TEXT NOT NULL,current_revision INTEGER NOT NULL DEFAULT 1,
+    issued_revision INTEGER,status TEXT NOT NULL DEFAULT 'DRAFT' CHECK(status IN ('DRAFT','ISSUED','CANCELLED')),updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(company,type,number)
+  );
+  CREATE TABLE IF NOT EXISTS export_document_revisions(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,document_id INTEGER NOT NULL REFERENCES export_documents(id),revision INTEGER NOT NULL,
+    payload_json TEXT NOT NULL,html TEXT NOT NULL,created_by INTEGER NOT NULL REFERENCES users(id),created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE(document_id,revision)
+  );
+  CREATE TABLE IF NOT EXISTS export_document_events(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,document_id INTEGER NOT NULL REFERENCES export_documents(id),revision INTEGER NOT NULL,
+    action TEXT NOT NULL,actor_id INTEGER NOT NULL REFERENCES users(id),note TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE TABLE IF NOT EXISTS export_allocations(
+    document_id INTEGER NOT NULL REFERENCES export_documents(id),kind TEXT NOT NULL,source_id INTEGER NOT NULL,quantity REAL NOT NULL CHECK(quantity>0),
+    PRIMARY KEY(document_id,kind,source_id)
+  );
+  CREATE INDEX IF NOT EXISTS export_file_company_customer ON export_files(company,customer_id);
+  CREATE INDEX IF NOT EXISTS export_allocation_source ON export_allocations(kind,source_id);
+  CREATE TRIGGER IF NOT EXISTS export_revision_no_update BEFORE UPDATE ON export_document_revisions BEGIN SELECT RAISE(ABORT,'Belge sürümleri değiştirilemez');END;
+  CREATE TRIGGER IF NOT EXISTS export_revision_no_delete BEFORE DELETE ON export_document_revisions BEGIN SELECT RAISE(ABORT,'Belge sürümleri silinemez');END;
+  `)
+  // Issued documents reserve their source records. Cancel the document first before changing those records.
+  db.exec(`
+  DROP TRIGGER IF EXISTS export_protect_sale_item_update;
+  CREATE TRIGGER IF NOT EXISTS export_protect_sale_item_update BEFORE UPDATE ON sale_items
+  WHEN (NEW.quantity<>OLD.quantity OR NEW.unit_price<>OLD.unit_price OR NEW.product_id<>OLD.product_id OR NEW.vat_rate<>OLD.vat_rate OR NEW.line_total<>OLD.line_total OR NEW.trailer_config_json IS NOT OLD.trailer_config_json) AND EXISTS(SELECT 1 FROM export_allocations a JOIN export_documents d ON d.id=a.document_id WHERE d.status='ISSUED' AND ((a.kind='INVOICE' AND a.source_id=OLD.id) OR (a.kind='PACKING' AND EXISTS(SELECT 1 FROM shipment_items hi WHERE hi.id=a.source_id AND hi.sale_item_id=OLD.id))))
+  BEGIN SELECT RAISE(ABORT,'Kalem kesinleşmiş ihracat belgesine bağlı. Önce ilgili belgeyi iptal edin.');END;
+  CREATE TRIGGER IF NOT EXISTS export_protect_sale_item_delete BEFORE DELETE ON sale_items
+  WHEN EXISTS(SELECT 1 FROM export_allocations a JOIN export_documents d ON d.id=a.document_id WHERE d.status='ISSUED' AND ((a.kind='INVOICE' AND a.source_id=OLD.id) OR (a.kind='PACKING' AND EXISTS(SELECT 1 FROM shipment_items hi WHERE hi.id=a.source_id AND hi.sale_item_id=OLD.id))))
+  BEGIN SELECT RAISE(ABORT,'Kalem kesinleşmiş ihracat belgesine bağlı. Önce ilgili belgeyi iptal edin.');END;
+  CREATE TRIGGER IF NOT EXISTS export_protect_return BEFORE INSERT ON sale_return_items
+  WHEN EXISTS(SELECT 1 FROM export_allocations a JOIN export_documents d ON d.id=a.document_id WHERE d.status='ISSUED' AND ((a.kind='INVOICE' AND a.source_id=NEW.sale_item_id) OR (a.kind='PACKING' AND EXISTS(SELECT 1 FROM shipment_items hi WHERE hi.id=a.source_id AND hi.sale_item_id=NEW.sale_item_id))))
+  BEGIN SELECT RAISE(ABORT,'İade kalemi kesinleşmiş ihracat belgesine bağlı. Önce ilgili belgeyi iptal edin.');END;
+  CREATE TRIGGER IF NOT EXISTS export_protect_shipment_cancel BEFORE UPDATE OF status ON shipments
+  WHEN NEW.status='CANCELLED' AND EXISTS(SELECT 1 FROM export_allocations a JOIN export_documents d ON d.id=a.document_id JOIN shipment_items hi ON hi.id=a.source_id WHERE d.status='ISSUED' AND a.kind='PACKING' AND hi.shipment_id=OLD.id)
+  BEGIN SELECT RAISE(ABORT,'Sevkiyat kesinleşmiş packing list belgesine bağlı. Önce belgeyi iptal edin.');END;
+  CREATE TRIGGER IF NOT EXISTS export_protect_sale_cancel BEFORE UPDATE OF status ON sales
+  WHEN NEW.status='CANCELLED' AND EXISTS(SELECT 1 FROM export_allocations a JOIN export_documents d ON d.id=a.document_id WHERE d.status='ISSUED' AND ((a.kind='INVOICE' AND EXISTS(SELECT 1 FROM sale_items si WHERE si.id=a.source_id AND si.sale_id=OLD.id)) OR (a.kind='PACKING' AND EXISTS(SELECT 1 FROM shipment_items hi JOIN sale_items si ON si.id=hi.sale_item_id WHERE hi.id=a.source_id AND si.sale_id=OLD.id))))
+  BEGIN SELECT RAISE(ABORT,'Sipariş kesinleşmiş ihracat belgesine bağlı. Önce ilgili belgeyi iptal edin.');END;
+  `)
+  addColumn('sales','issuer_snapshot','TEXT')
+  addColumn('sales','source_quote_id','INTEGER REFERENCES quotes(id)')
+  addColumn('sales','source_quote_revision','INTEGER')
   // Rebuild CHECK constraints without changing IDs or dependent foreign keys.
   for (const table of ['payment_schedules', 'receipts']) {
     const schema = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name=?").get(table) as { sql: string }
@@ -664,7 +794,7 @@ export function seed() {
     renameDemo.run('CLM-KLT-001', 'Kültivatör', 'CLM-VLF-050', 'Paslanmaz Vana 50', 'CLM-KLT-001')
     renameDemo.run('CLM-RMK-001', 'Römork', 'CLM-SRV-001', 'Kurulum ve Devreye Alma', 'CLM-RMK-001')
   })
-  transaction(() => seedMachineCatalog())
+  transaction(() => {seedMachineCatalog();importCatalogPhotos(db)})
   transaction(() => retireDemoSpareParts(db))
   if (count > 0) { ensureSecurityAndLedger(); return }
 
@@ -698,6 +828,8 @@ export function seed() {
 }
 
 function seedMachineCatalog() {
+
+
   // İlk demo ana mamulleri geçmiş siparişlerde korunur, yeni sipariş seçicisinde gösterilmez.
   db.prepare("UPDATE products SET active=0 WHERE code IN ('CLM-TMB-165','CLM-SLJ-003','CLM-KLT-001','CLM-RMK-001') AND catalog_source IS NULL").run()
   const upsert = db.prepare(`INSERT INTO products
@@ -720,6 +852,8 @@ function seedMachineCatalog() {
     const isTrailer = item.group.includes('Römork')
     upsert.run(internalCode, item.name, isTrailer ? 'Römorklar' : item.group, isTrailer ? item.group : null, item.model ?? null)
   })
+  db.prepare(`INSERT INTO products(code,name,unit,unit_price,minimum_price,vat_rate,stock_quantity,active,part_category,product_group,product_subgroup,manufacturer_model,manual_price,stock_tracking,catalog_source,export_config_only)
+    VALUES ('EXP-TRAILER-POOL-20T','20 ton havuz kasa tandem römork','Adet',0,0,0,0,1,'MACHINE','Römorklar','Havuz Kasa Römorklar','20 t havuz kasa tandem',1,0,'TRAILER_OPTIONS_2026',1) ON CONFLICT(code) DO NOTHING`).run()
 }
 
 function ensureSecurityAndLedger(){
@@ -740,9 +874,10 @@ function ensureSecurityAndLedger(){
 }
 
 export function audit(actorId: number, action: string, entityType: string, entityId: string | number, oldValue: unknown, newValue: unknown, ip: string | undefined, correlationId: string, actorIdentity?:{name:string;email:string}) {
+  const context=changeContext.getStore();
   const actor=actorIdentity??db.prepare("SELECT name,email FROM users WHERE id=?").get(actorId) as {name:string;email:string}|undefined;
   db.prepare(`INSERT INTO audit_logs
-    (actor_id, action, entity_type, entity_id, old_value, new_value, ip_address, correlation_id, actor_name, actor_email)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)` )
-    .run(actorId, action, entityType, String(entityId), oldValue ? JSON.stringify(oldValue) : null, newValue ? JSON.stringify(newValue) : null, ip ?? null, correlationId, actor?.name??null, actor?.email??null)
+    (actor_id, action, entity_type, entity_id, old_value, new_value, ip_address, correlation_id, actor_name, actor_email, change_reason, change_confirmed, record_company)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)` )
+    .run(actorId, action, entityType, String(entityId), oldValue ? JSON.stringify(oldValue) : null, newValue ? JSON.stringify(newValue) : null, ip ?? null, correlationId, actor?.name??null, actor?.email??null, context?.reason??null, context?.confirmed?1:0, currentCompany())
 }

@@ -1,10 +1,11 @@
 import type { RevisionPreview } from "./RevisionReview";
 export type Role = "ADMIN" | "SALES" | "ACCOUNTING" | "SHIPPING" | "AUDITOR";
-export type User = { responsibilityScope?: "ALL"|"FOREIGN"|"SPARE_PART"; id: number; name: string; role: Role; email: string; permissions?:string[]; mustChangePassword?: number | boolean };
+export type User = { marketAccess?:import("./marketAccess").MarketAccess; responsibilityScope?: "ALL"|"FOREIGN"|"SPARE_PART"; id: number; name: string; role: Role; email: string; permissions?:string[]; mustChangePassword?: number | boolean };
 export type Customer = {
   active?: number;
   isTest?: number;
   isForeign?: number;
+  isAgro?: number;
   customerKind?: "PERSON" | "COMPANY";
   country?: string | null;
   id: number;
@@ -38,6 +39,7 @@ export const customerTagLabels: Record<string, string> = {
 export const isBuyer = (tags?: string | null) =>
   (tags || "CUSTOMER").split(",").some((tag) => tag === "CUSTOMER" || tag === "DEALER");
 export type Product = {
+  exportConfigOnly?:number;
   catalogModels?: string | null;
   catalogReferences?: string | null;
   catalogSource?: string | null;
@@ -61,6 +63,8 @@ export type Product = {
   isCustom?: number;
 };
 export type Sale = {
+  company?:import("./companies").Company;
+  foreignPaymentTerms?:string|null;
   approvalRequired?:number;
   canManage?:boolean;
   fulfillmentStatus?: "DELIVERED"|"PARTIAL"|"PLANNED"|"NOT_SHIPPED";

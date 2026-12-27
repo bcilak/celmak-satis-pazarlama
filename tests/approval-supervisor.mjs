@@ -21,6 +21,7 @@ const add=(creator=1)=>Number(db.prepare("INSERT INTO approvals(entity_type,enti
 const id=add();
 let queue=await request(ayse,'/approvals');assert.equal(queue.find(a=>a.id===id).canDecide,true);
 assert.ok((await request(ayse,'/notifications')).pendingApprovals>0);
+assert.ok((await request(ayse,'/workspace')).groups.find(g=>g.key==='approvals').items.some(a=>a.href===`/onaylar/siparis/${sale}`));
 for(const decision of ['REVISION_REQUESTED','REJECTED','APPROVED']){
  const target=decision==='REVISION_REQUESTED'?id:add();
  await request(ayse,`/approvals/${target}/decision`,{decision,reason:'Supervisor decision'});

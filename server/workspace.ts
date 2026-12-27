@@ -1,3 +1,5 @@
+import {companyBalanceSql} from './companyContext.ts';
+import {supervisesApprovals} from './approvalAccess.ts';
 import {orderScope} from "./businessScope.ts";
 import type { Express, Request } from "express";
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
@@ -175,15 +177,15 @@ export function registerWorkspace(
       add(
         "approvals",
         "Onayınızı bekleyenler",
-        `SELECT a.id,s.number label,c.name description,'/onaylar/siparis/'||s.id href,a.status,c.is_test isTest FROM approvals a JOIN sales s ON a.entity_type='SALE' AND s.id=a.entity_id JOIN customers c ON c.id=s.customer_id WHERE ${scope(req)} AND ${orderScope(req)} AND a.assigned_to=? AND a.status='PENDING' ORDER BY a.id`,
+        `SELECT a.id,s.number label,c.name description,'/onaylar/siparis/'||s.id href,a.status,c.is_test isTest FROM approvals a JOIN sales s ON a.entity_type='SALE' AND s.id=a.entity_id JOIN customers c ON c.id=s.customer_id WHERE ${scope(req)} AND ${orderScope(req)} AND (a.assigned_to=? OR ${supervisesApprovals(req)?1:0}=1) AND a.status='PENDING' ORDER BY a.id`,
         [req.user.id],
-        "Yalnızca size atanan onay görevleri.",
+        supervisesApprovals(req)?"Size atanan ve ortak yönetim yetkinizle inceleyebileceğiniz onay görevleri.":"Yalnızca size atanan onay görevleri.",
       );
     if (can(req, "SALES") || can(req, "RECEIPTS"))
       add(
         "payments",
         "Vadesi gelen ödemeler",
-        `SELECT ps.id,s.number label,c.name description,CASE WHEN ps.due_date<? THEN 'OVERDUE' ELSE 'UPCOMING' END status,ps.due_date date,ROUND(ps.amount-ps.paid_amount,2) amount,ps.currency,c.is_test isTest,${can(req, "RECEIPTS") ? "'/tahsilatlar?customerId='||c.id||'&scheduleId='||ps.id" : "'/satislar/'||s.id"} href FROM payment_schedules ps JOIN sales s ON s.id=ps.sale_id JOIN customers c ON c.id=s.customer_id WHERE ${scope(req)} AND ${orderScope(req)} AND c.active=1 AND c.balance>0.009 AND s.status IN ('APPROVED','COMPLETED') AND ps.sequence_no>0 AND ps.status NOT IN ('PAID','CANCELLED') AND ps.amount-ps.paid_amount>0.009 AND ps.due_date<=? AND (ps.payment_type NOT IN ('CHECK','PROMISSORY_NOTE') OR NOT EXISTS(SELECT 1 FROM negotiable_instruments n WHERE n.payment_schedule_id=ps.id AND n.status NOT IN ('PLANNED','CANCELLED'))) ORDER BY ps.due_date,ps.id`,
+        `SELECT ps.id,s.number label,c.name description,CASE WHEN ps.due_date<? THEN 'OVERDUE' ELSE 'UPCOMING' END status,ps.due_date date,ROUND(ps.amount-ps.paid_amount,2) amount,ps.currency,c.is_test isTest,${can(req, "RECEIPTS") ? "'/tahsilatlar?customerId='||c.id||'&scheduleId='||ps.id" : "'/satislar/'||s.id"} href FROM payment_schedules ps JOIN sales s ON s.id=ps.sale_id JOIN customers c ON c.id=s.customer_id WHERE ${scope(req)} AND ${orderScope(req)} AND c.active=1 AND ${companyBalanceSql("c")}>0.009 AND s.status IN ('APPROVED','COMPLETED') AND ps.sequence_no>0 AND ps.status NOT IN ('PAID','CANCELLED') AND ps.amount-ps.paid_amount>0.009 AND ps.due_date<>'' AND ps.due_date<=? AND (ps.payment_type NOT IN ('CHECK','PROMISSORY_NOTE') OR NOT EXISTS(SELECT 1 FROM negotiable_instruments n WHERE n.payment_schedule_id=ps.id AND n.status NOT IN ('PLANNED','CANCELLED'))) ORDER BY ps.due_date,ps.id`,
         [today, until],
         "Gecikenler ve seçilen dönemde vadesi gelecek ödemeler. Çek teslimi banka tahsilatı değildir.",
       );
@@ -210,7 +212,7 @@ export function registerWorkspace(
       add(
         "instruments",
         "Bilgileri tamamlanacak evraklar",
-        `SELECT n.id,n.number label,c.name description,'/kiymetli-evrak?filtre=ALL&ara='||n.number href,n.status,n.due_date date,c.is_test isTest FROM negotiable_instruments n JOIN customers c ON c.id=n.customer_id WHERE ${scope(req)} AND (${req.query.orderKind&&req.query.orderKind!=="ALL"?`n.sale_id IN (SELECT s.id FROM sales s WHERE ${orderScope(req)})`:"1=1"}) AND n.status NOT IN ('COLLECTED','CANCELLED','ENDORSED','ASSIGNED') AND (NULLIF(TRIM(n.issuer),'') IS NULL OR NULLIF(TRIM(n.serial_number),'') IS NULL OR (n.instrument_type='CHECK' AND NULLIF(TRIM(n.bank_name),'') IS NULL)) ORDER BY n.due_date,n.id`,
+        `SELECT n.id,n.number label,c.name description,'/kiymetli-evrak?filtre=ALL&ara='||n.number href,n.status,n.due_date date,c.is_test isTest FROM negotiable_instruments n JOIN customers c ON c.id=n.customer_id WHERE n.company=current_company() AND ${scope(req)} AND (${req.query.orderKind&&req.query.orderKind!=="ALL"?`n.sale_id IN (SELECT s.id FROM sales s WHERE ${orderScope(req)})`:"1=1"}) AND n.status NOT IN ('COLLECTED','CANCELLED','ENDORSED','ASSIGNED') AND (NULLIF(TRIM(n.issuer),'') IS NULL OR NULLIF(TRIM(n.serial_number),'') IS NULL OR (n.instrument_type='CHECK' AND NULLIF(TRIM(n.bank_name),'') IS NULL)) ORDER BY n.due_date,n.id`,
         [],
         "Keşideci, seri numarası veya banka bilgisi eksik olan aktif çek/senetler.",
       );

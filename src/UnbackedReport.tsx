@@ -1,3 +1,6 @@
+import {marketAccessOf} from './marketAccess';
+import {reportTabs} from './reportNavigation';
+import {useNavigationUser} from './navigationUser';
 import {BusinessNavLink as NavLink} from "./BusinessFilterControls";
 import {RecordLink} from "./RecordLink";
 import { useRemoteResource } from "./useRemoteResource";
@@ -5,7 +8,7 @@ import { ListLoadStatus } from "./ListLoadStatus";
 import { matchesWords } from "./search";
 import { downloadCsv } from "./csv";
 import { Fragment, useState } from "react";
-import {useSearchParams} from "react-router-dom";
+import {Link,useSearchParams} from "react-router-dom";
 import { ChevronRight, Search, TriangleAlert } from "lucide-react";
 import { customerTagLabels, money, paymentMethodLabels, type User } from "./types";
 
@@ -21,16 +24,8 @@ const dateText = (iso?: string | null) => (iso ? iso.slice(0, 10).split("-").rev
 /** Rapor ekranları arasında geçiş. */
 export function ReportTabs() {
   const [params]=useSearchParams();
-  return (
-    <nav className="report-tabs" aria-label="Raporlar">
-        <NavLink to="/raporlar/bayi-model?orderKind=MACHINE">Bayi / model raporu</NavLink>
-      <NavLink end className={({isActive})=>isActive&&params.get("orderKind")!=="SPARE_PART"&&params.get("market")!=="FOREIGN"?"active":""} to="/raporlar?orderKind=ALL&market=ALL">Ürün / sipariş raporu</NavLink>
-      <NavLink end className={({isActive})=>isActive&&params.get("orderKind")==="SPARE_PART"?"active":""} to="/raporlar?orderKind=SPARE_PART">Yedek parça raporu</NavLink>
-      <NavLink end className={({isActive})=>isActive&&params.get("market")==="FOREIGN"?"active":""} to="/raporlar?market=FOREIGN">Yurt dışı raporu</NavLink>
-      <NavLink to="/raporlar/evraksiz">Evraksız alacaklar</NavLink>
-      {params.get("orderKind")!=="SPARE_PART"&&<NavLink to="/raporlar/supheli">Şüpheli alacaklar</NavLink>}
-    </nav>
-  );
+  const user=useNavigationUser();
+  return <nav className="report-tabs" aria-label="Raporlar">{reportTabs(params.toString(),user?.responsibilityScope,marketAccessOf(user)).map(tab=>tab.key==='parts'||tab.key==='foreign'?<Link key={tab.key} className="report-shortcut" to={tab.to}>{tab.label}</Link>:<NavLink key={tab.key} end={tab.key==='products'} to={tab.to}>{tab.label}</NavLink>)}</nav>;
 }
 
 /**

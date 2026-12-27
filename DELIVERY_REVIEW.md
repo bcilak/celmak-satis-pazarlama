@@ -1,3 +1,50 @@
+# Yurt dışı siparişlerinde KDV — 27 Aralık 2026
+
+- Yeni yurt dışı cari siparişlerinde ana mamul ve yedek parça satırları sunucuda %0 KDV ile hesaplanır. İstemci %10/%20 gönderse de satıra KDV eklenmez veya girilen fiyatın içinden ayrılmaz.
+- Sipariş girişindeki KDV seçimi ve özeti; sıfır KDV'li yurt dışı sipariş detayındaki KDV sütunları ve PDF KDV satırı kaldırıldı. Revizyonda da aynı kural uygulanır.
+- Girilen satış fiyatı/toplamı aynen korunur. Ortak katalog KDV oranları ve yurt içi siparişlerin hesabı değişmez.
+- Eski finansal kayıtlar topluca güncellenmez. Daha önce KDV içeren tarihsel belgelerin kaydedilmiş KDV'si gizlenmez; açıkça revizyon yapıldığında yeni kural uygulanır.
+- `tests/foreign-vat.mjs`: yabancı cari için ana mamul/parça, %20 gönderilen istek, revizyon, teslim sonrası kısmi iade, gerçek PDF bileşeninin çıktısı, katalog değişmezliği ve yurt içi KDV kontrolü.
+
+---
+
+# Teslim öncesi inceleme — 24 Aralık 2026
+
+Bu tur kaynak kodu incelemesi, izole API testleri ve rapor bileşenlerinin HTML çıktılarıyla doğrulanmıştır. Canlı sunucuya değişiklik veya test kaydı gönderilmemiştir. Gerçek tarayıcıda tüm ekranların ve cihazların görsel kabul testi yapılmış sayılmaz.
+
+## Düzeltilen bulgular
+
+| Bulgu | Sonuç |
+|---|---|
+| Rapor geçişleri tarih ve cari bölgesini kaybedebiliyordu. | Tarih aralığı, onay bekleyenleri dahil etme ve bölge seçimi geçişlerde korunuyor. Bayi/model görünümü ve bayi filtresi de adres çubuğunda saklanıyor. |
+| Bayi/model raporunda bölge değişikliği tarihleri sıfırlayabiliyordu. | Filtreler URL üzerinden yönetiliyor; yenileme ve geri dönüşte korunuyor. |
+| Bayi dağılımında teslim bekleyen sütunu ve CSV çıktısı yoktu. | Bayi ve ürün satırlarında teslim bekleyen miktar; ayrıca görünen bayi filtresine uygun CSV eklendi. Brüt teslim ve iade ayrı gösteriliyor. |
+| Makine raporuna tüm sipariş türleri parametresi verilince parça verileri de girebiliyordu. | Bayi/model raporu API ve arayüzde ana mamule sabitlendi. Ürün/sipariş raporu iki türü birlikte raporlamayı sürdürüyor. |
+| Yedek parça sorumlusuna erişemediği makine ve şüpheli alacak raporlarının bağlantısı gösteriliyordu. | Rapor bağlantıları sorumluluk profiline göre sunuluyor. Yetkili hesaplar için mevcut raporlar korunuyor. |
+| Çiğdem ortak onayları Onaylar ekranında görürken İş Merkezi'nde göremiyordu. | Ortak yetki kuralı tek yerde tanımlandı; İş Merkezi de aynı kuralı kullanıyor. |
+| Yedek parça sorumlusunun tahsilat alarmında ana mamul vadeleri görünebiliyordu. | Alarm, sunucuda sipariş sorumluluk kapsamını da uyguluyor. |
+| Ana sayfa bildirim bağlantıları, sorumluluk kapsamı uygulanmadan hazırlanıyordu. | Yetkisiz kayda giden bağlantılar bildirim ziliyle aynı şekilde engelleniyor. |
+| Cari bölgesi filtreleri dağınıktı ve üst tahsilat alarmı bölge değişince yenilenmiyordu. | İlgili ekranlarda ortak Tüm cariler / Yurt içi carileri / Yurt dışı carileri seçimi; filtre değişiminde alarmın güncellenmesi ve önceki bölgenin verisinin temizlenmesi sağlandı. |
+
+## Korunan işlevler
+
+- `/raporlar`: Ürün ve sipariş raporu; ana mamul, yedek parça ve siparişe özel ürünler.
+- `/raporlar/bayi-model`: Bayi/model raporu; model toplamı ve bayi dağılımı, sipariş/iade/net/teslim/bekleyen miktarları.
+- Yedek parça, yurt dışı, evraksız ve şüpheli alacak raporları yetkileri kapsamında erişilebilir.
+- `tests/report-preservation.mjs`: gerçek uygulamadaki iki ayrı rapor rotasını, oluşturulan rapor HTML'ini, miktarları, CSV düğmesini, tarih/bölge aktarımını ve sorumluluk profiline uygun bağlantıları doğrular. Bu test genel test paketine eklendi.
+
+## Doğrulama
+
+`npm run verify`: TypeScript, ESLint, 30 test komutu ve üretim derlemesi başarılı.
+
+Testler sipariş, onay, revizyon, iade, sevkiyat, tahsilat/ters kayıt, avans, açılış bakiyesi, döviz, çek/senet/ciro, raporlar/CSV, geçmiş veri geçişleri, test verisi izolasyonu, bildirimler, kullanıcı yetkileri ve üretim başlangıç senaryolarını kapsıyor.
+
+Yerel veritabanında salt okunur kontrol: SQLite bütünlük sonucu `ok`; yabancı anahtar hatası 0; cari bakiye/hareket farkı 0; aynı süreçte mükerrer bekleyen onay 0; sipariş miktarını aşan aktif sevk kalemi 0. Bu sonuçlar canlı veritabanı için verilmiş bir doğrulama değildir.
+
+Bu turdaki değişiklikler henüz commit/push veya canlı dağıtım yapılmadan çalışma alanında hazırdır. Resmî e-Belge entegrasyonu ve e-posta gönderimi daha önce kararlaştırıldığı gibi bu teslim kapsamına eklenmemiştir.
+
+---
+
 # Teslim öncesi inceleme — 11 Aralık 2026
 
 Bu not yerel kaynak kodu, mevcut otomatik testler ve izole geliştirme ortamındaki arayüz kontrollerini kapsar. Canlı veritabanına test işlemi yazılmadı. Testlerin geçmesi, her olası üretim senaryosunun hatasız olduğu anlamına gelmez.
@@ -44,3 +91,127 @@ Tarayıcıda İş Merkezi, Cariler, Cari hesap/sevkiyat hareketleri, Siparişler
 ## Kararlaştırılan teslim kapsamı
 
 Kullanıcı, sağlayıcı henüz belirlenmediği için bu teslimde PDF sipariş ve sevk formlarının kullanılmasını seçti. Gerçek e-Fatura/e-Arşiv/e-İrsaliye gönderimi kapsam dışıdır ve etkinmiş gibi sunulmaz. İleride entegrasyon için sağlayıcı, API sözleşmesi ve yetkili test erişimi gerekir. Gerçek üretim sunucusunda uçtan uca doğrulama bu incelemede yapılmadı. PDF sevk formu resmî e-İrsaliye değildir.
+
+
+## Yurt dışı ödeme koşulları — 27 Aralık 2026
+
+Yeni yurt dışı ana mamul ve yedek parça siparişlerinde ayrı koşul/plan kullanılır: tamamı peşin, %50/%50, %30/%70, vadeli, D/P at sight, D/A ve özel plan. Vade önerileri 15/30/45/60/75/90 gün; başlangıç esası açıkça seçilir. Belirsiz CAD/B/L 30–60 ifadeleri hazır seçenek yapılmadı. Teslimat öncesi bölümün tarihi elle belirlenir; sevk/teslim olayından otomatik tarih veya engel üretilmez.
+
+Koşul seçimi tahsilat oluşturmaz. Başlangıç tarihi bilinmeyen satırda `due_date` boş metindir (mevcut NOT NULL tabloyla uyumlu); alarm, iş merkezi ve cari ekranında gecikmiş sayılmaz. Başlangıç tarihi girilince gün eklenerek vade hesaplanır. Erken kısmi tahsilat varsa eksik başlangıç tarihi yine tamamlanabilir; daha önce kaydedilmiş tarih değiştirilmez. Gerçekleşmiş B/L/ibraz/kabul tarihleri geleceğe girilemez. Tarih değişikliği bakiye veya tahsilat tutarını değiştirmez; eski değer denetimi ve işlem geçmişi vardır.
+
+Gerçek para girişi mevcut, vadeye bağlı tahsilat ve iptal mekanizmasıyla izlenir. Mevcut avans önce ilk ödeme bölümlerinden düşülür; yeniden tahsilat yaratılmaz. Revizyonda tahsil edilmiş/kısmen tahsil edilmiş bölümler sabit tutulur; yeni koşul yalnızca değiştirilebilir kalan tutara uygulanır. Geçmiş bölümlerin ödeme koşulu korunur. Eski siparişler otomatik dönüştürülmez; yurt içi seçenekler korunur.
+
+Raporlar > Yurt dışı ödeme takibi: koşul, tarih bekleyen, vadesi gelen/gelecek, geciken, kısmi ve tam tahsilat filtreleri; sipariş/cari bağlantıları, CSV ve yazdır/PDF. Plan bakiyesi ile genel cari bakiyesi ayrıdır; genel ödemeler ve iadeler otomatik olarak belirli bir vadeyi kapatmaz. Farklı para birimleri toplanmaz. Sipariş PDF'sinde İngilizce koşul ve kesinleşmiş/bekleyen tarihler gösterilir.
+
+Doğrulama: `tests/foreign-payments.mjs` izole veritabanında koşullar, gün seçenekleri, bilinmeyen tarihler, tahsilatsız kayıt, kısmi tahsilat, revizyon, avans, kapsam/yetki, PDF ve yurt içi uyumluluğunu kontrol eder.
+
+
+## ÇELMAK / ÇELPA şirket hesapları ve teklifler — 27 Aralık 2026
+
+Cari ve ürün kartları ortaktır. Finansal şirket kapsamı tek seçimlidir; ÇELMAK ile ÇELPA tutarları birleştirilmez. Eski kayıtların şirketi ÇELMAK olarak korunur. Şirket bilgisi sipariş, tahsilat, hesap hareketi, sevkiyat, çek/senet, açılış/avans düzeltmeleri ve mutabakatlarda tutulur. ÇELPA finansal işlemleri yurt dışı carilere açıktır. Bağlı kayıttan şirket belirlenir; farklı şirket kaynaklarıyla işlem reddedilir. Açılış bakiyesi anahtarı şirkete göre ayrılır. SQLite göçü kayıt kimliklerini, bağlantıları ve mevcut tutarları korur; tekrar çalıştırılabilir. Geçmiş ÇELMAK bakiye önbelleği korunur; ÇELPA bakiyesi kendi hesap hareketlerinden hesaplanır.
+
+Teklifler yeni bir satış ekranıdır. Şirket, yurt dışı alıcı, ürünler, manuel döviz fiyatı, miktar (isteğe bağlı), geçerlilik, ödeme koşulu ve teslimat notları kaydedilir. Her revizyon değiştirilemez bir anlık görüntüdür: alıcı/firma bilgileri, ürün adı/modeli, fiyat ve koşullar eski PDF'de korunur. Gönderildi/dönüş bekleniyor/kabul/ret durumları kullanıcı tarafından işaretlenir; e-posta gönderilmez. Teklif herhangi bir muhasebe veya sevkiyat hareketi üretmez.
+
+Gönderilmiş ve geçerli bir sürümden sipariş hazırlanabilir. Kabul edilen ürün/miktarlar kullanıcı tarafından seçilir; fiyat veya ödeme koşulu siparişte değiştirilebilir. Şirket ve alıcı korunur. Kaynak teklif/revizyon siparişe kaydedilir. Sipariş kaydı ve teklifin dönüştü işareti aynı işlem içinde tamamlanır; hata olursa ikisi de geri alınır. İkinci dönüşüm reddedilir. Yurt dışı siparişlerinin mevcut doğrudan kesinleşme kuralı korunur.
+
+İlk teklif çıktısı yazdır/PDF olarak hazırdır. ÇELPA çıktısında ÇELMAK logosu veya vergi kimliği kullanılmaz; yüklenmemiş şirket logosu/banka/proforma tasarımları uydurulmaz. Nihai şirket şablonları ayrıca eşleştirilecektir. Para birimleri arasında otomatik fiyat dönüştürülmez; kur açıkça girilir. Miktarsız fiyat teklifinde toplam/ödeme tutarı yerine birim fiyat ve yüzdeler gösterilir.
+
+Yeni doğrulamalar: `tests/company-accounts.mjs` ve `tests/quotes.mjs`; ortak cari ve şirket hesap ayrımı, kaynak/şirket uyuşmazlığı, açılış/avans, filtreli ekstre/rapor, sürüm korunumu, sıfır finansal etki, atomik dönüşüm, mükerrerlik ve ÇELPA sipariş PDF kimliği.
+
+## İhracat belgeleri ve ürün teknik kartları — 27 Aralık 2026
+
+- Yurt dışı belge değişiklikleri dosya/sipariş sorumlusuna veya yöneticiye açıktır. Yedek parça sorumlusu yalnızca tamamen parça içeren dosyaları okuyabilir; yurt dışı belge düzenleme yetkisi verilmez.
+- ÇELMAK/ÇELPA için ayrı firma, para birimine bağlı banka hesabı ve belge şablonu ayarları eklendi. Firma/adres ve banka verileri teyitsiz örneklerden doldurulmaz; şirket ve banka teyidi kullanıcı tarafından girilir.
+- `/ihracat-dosyalari` altında aynı alıcı/şirket/para birimindeki ana mamul ve parça siparişleri bir dosyada toplanabilir. Tekliften siparişsiz proforma dosyası açılabilir; sonradan uygun siparişler bağlanabilir. Mevcut ayrı sipariş akışları korunur.
+- Düzenlenebilir proforma, commercial invoice ve packing list; alıcı/consignee, teslim şekli ve yeri, yükleme/varış bilgileri, banka, ödeme koşulları, fiyat/indirim/navlun/sigorta, HS, ağırlık ve seri alanları eklendi. Belgeye özel değişiklik ürün veya siparişi değiştirmez; kaynak fiyat/teknik bilgi değişikliği gerekçelendirilir.
+- Her kayıt yeni, değiştirilemez payload + HTML sürümü yaratır. Kesinleştiren/iptal eden kişi ve not geçmişte tutulur. Yeni taslak eski kesinleşmiş sürümü kaldırmaz. Yazdır/PDF çıktısı kayıtlı sürümü kullanır; taslak ve iptal durumu ayrıca işaretlenir.
+- Invoice ve packing miktarları, başka kesinleşmiş belgelerde ayrılan miktarlarla birlikte denetlenir. İptal rezervasyonu serbest bırakır. Belge işlemleri cari hesap, tahsilat, sipariş veya sevkiyatı yeniden işlemez.
+- Kesinleşmiş belgeye bağlı ürün kalemlerinin anlamlı değişiklik/silinmesi, iadesi ve ilgili iptaller önce belgenin iptalini gerektirir. Aynı değeri koruyan güncellemeler (ödeme revizyonu gibi) engellenmez.
+- Kap adedi elle girilir; ürün adedinden türetilmez. Birden çok ürünün aynı paket grubunda olması desteklenir. Paket grubunun toplam net/brüt kg değeri kap sayısıyla tekrar çarpılmaz ve birim referans brüt kg tekrar eklenmez. İçerik miktarları ve net kg toplamları kontrol edilir. Firma kap tanımını teyit edene kadar kesinleştirme yapılmamalıdır.
+- Ürün kartına İngilizce ad, birim net/brüt kg, ürün/paket referans ölçüleri, HS/GTİP, not ve gerçek görsel yükleme eklendi. Bilinmeyen alanlar boş kalır. Siparişte kullanılmış ürünün birimi değiştirilerek geçmiş miktarların anlamı bozulamaz. Görseller kaldırıldığında eski belge görüntüleri korunur.
+- `/katalog-gorselleri`: yerel XLSX/DOCX içindeki raster görseller önizlenip elle doğru ürün koduna bağlanır; model varyantı tahmin edilmez. Arşiv/görsel boyutu, dosya yolu ve açılma sınırları uygulanır; SVG/çalıştırılabilir içerik alınmaz.
+
+İlk Library aktarımındaki erişim sorunu, kullanıcının özgün XLSX ve DOCX dosyalarını 27 Aralık 2026'da yerel proje üst klasörüne kopyalamasıyla aşıldı. Dosyalar açılıp gerçek resimler çıkarıldı. 110 ürün için 116 fotoğraf bağlantısı (62 ayrı raster dosyası) eklendi. DOCX'teki altı diskli biçme satırı, sıkmalı/sıkmasız ayrımıyla birincil görsel olarak eşleştirildi. XLSX'teki EMF görüntüler PNG'ye çevrildi; kaynakta tanımlı kırpma korundu. Katalogda aynı fotoğrafın birden fazla modelde kullanıldığı satırlar olduğu gibi izlendi; model resimleri üretilmedi. 15 varyantın özgül resmi net olmadığı için boş bırakıldı. Fiyatlar ve teknik veriler aktarılmadı. Gelecekte gelecek kg/birim/HS listesi henüz yüklenmedi. Yeni şablonlar düzenlenebilir ortak belge düzenidir; örnek PDF'lerin birebir grafik kopyası veya resmî elektronik belge entegrasyonu değildir.
+
+Doğrulama: tüm mevcut test paketi, lint, TypeScript kontrolü ve üretim derlemesi başarılı; ayrıca `tests/export-documents.mjs`, `tests/archive-images.mjs` ve `tests/export-ui.mjs` şirket/yetki sınırları, kayıt korunumu, gerçek byte görseli, kaynak miktarları, ortak paket hesabı ve düzenleme ekranlarını kontrol eder. Canlıya dağıtım ve Git push bu adımda yapılmadı.
+
+Gerçek görsel aktarımı doğrulaması: `tests/catalog-photos.mjs`; kaynak SHA-256, dosya bütünlüğü, tam model/ad/kategori eşleşmesi, tekrar çalıştırmada mükerrer görsel oluşmaması, kullanıcı tarafından kaldırılan görselin geri gelmemesi, fiyat/teknik/finans verilerinin korunması ve Docker derlemesine görsel dosyalarının kopyalanması. Yerel veritabanı yedeği alındı; aktarım öncesi/sonrası bakiye, sipariş kalemleri, hareketler, tahsilatlar, sevkiyatlar ve ürün fiyat/stok alanları birebir aynı doğrulandı.
+
+## Esnek yurt dışı ödeme planları ve tahsilat beklentileri — 27 Aralık 2026
+
+Tüm yurt dışı ödeme şablonlarında yüzdeler, bölüm sayısı, İngilizce açıklamalar, vade başlangıcı ve gün sayısı düzenlenebilir. Şablon kimliği başlangıç önerisi ve filtre olarak kalır; belge açıklaması gerçek kaydedilen satırlardan üretilir. %50/%50 şablonuyla %20/%80 veya üç bölüm %20/%30/%50 oluşturmak mümkündür. İki bölümlü planda bir yüzde değişince diğer yüzde %100'e tamamlanır. Her pay pozitif ve toplam %100 olmalıdır; 24 bölüm sınırı vardır. Kuruşlar birikimli pay üzerinden dağıtılır; çok küçük tutarlarda negatif son ödeme oluşmaz.
+
+Yeni peşin/kalan şablonları müşteriyle sipariş teyidi ve yükleme öncesi ödeme aşamalarını önerir. Teyit tarihi sistemdeki yönetici onayı veya sipariş oluşturma tarihinden türetilmez. B/L üzerindeki tarih, bankaya ibraz/görülme tarihi ve kabul tarihi birbirinden ayrı seçilir. Yeni bir olay tarihi bilinmiyorsa boş kalır; gerçekleşen tarihler geleceğe girilemez. Doğrudan/yükleme öncesi ödeme tarihi ise elle belirlenir. D/A için vade başlangıcı ve evrakta kullanılacak tam İngilizce ifade firma teyidi beklemeye devam eder; sistem bunları tek bir zorunlu başlangıca çevirmiyor. Önceden kaydedilen teslimat öncesi açıklamalar ve tarihler yeni yükleme öncesi varsayımına dönüştürülmez.
+
+Her ödeme bölümünün oluşturulduğu plandaki yüzdesi ayrıca saklanır. Revizyonda tahsil edilmiş/kısmen tahsil edilmiş yükümlülükler kendi plan payı, vade ve tahsilat beklentisiyle korunur; yalnızca değiştirilebilir açık bölümler yeniden planlanır. Yüzdesi bilinmeyen eski revizyon satırlarına tutardan oran uydurulmaz. Beklenen tahsilat tarihi ve açıklaması ayrı takip alanlarıdır; kararlaştırılan vade, borç, tahsilat veya ödeme planı metnini değiştirmez. Tarih/not değişikliği gerekçe, kullanıcı ve önceki değerle denetlenir. Kapanmış veya iptal edilmiş ödeme bölümü değiştirilemez; şirket/sorumlu sınırları ve eşzamanlı eski-değer kontrolü uygulanır. Rapor ve CSV'de kararlaştırılan vade ile beklenen tahsilat ayrı gösterilir; gecikme her zaman kararlaştırılan vadeye göre hesaplanır. Ödeme koşulu veya gecikme otomatik sevkiyat engeli yaratmaz.
+
+Kap açıklaması da firmadan gelen tanıma göre açıklaştırıldı: 10 parça tek sandıktaysa 1 kap, tek makine 3 sandıktaysa 3 kap. Ürün adedi, kap adedi ve paket ağırlıkları ayrı kalır.
+
+Doğrulama: `tests/flexible-foreign-payments.mjs` bütün şablonlarda %20/%30/%50 düzenlemeyi, %20/%80 tamamlamasını, küçük tutar yuvarlamasını, ayrı tarih esaslarını, asıl vade/finans korunmasını, tahsilat beklentisi, rapor, eski-değer, kullanıcı/şirket sınırlarını, tahsil edilmiş revizyon satırlarının korunmasını ve kilitsiz düzenleme ekranını kontrol eder. Önceki `tests/foreign-payments.mjs` yeni esnek şartlara göre güncellendi; yurt içi akış ve eski sözleşme metinleri korunur.
+
+## Firma teyidiyle evraklı ödeme ayrımı — 27 Aralık 2026
+
+Yeni açıklamalar doğrultusunda yüzdelerin esnekliği korunurken ödeme yönteminin anlamını belirleyen kurallar ayrıldı. Her ödeme satırının gerçek yöntemi ayrıca saklanır; başlangıç şablonu farklı olabilir. Böylece %20 ön ödeme + %80 D/P at sight gibi karma planlar kurulabilir. Yeni B/L vadeli ve evrak mukabili şablonları eklendi; raporda gerçek yönteme göre filtre bulunur ve CSV'ye de aktarılır.
+
+- B/L vadeli bölüm: başlangıç B/L üzerinde yazan evrak tarihidir. Fiilî yükleme, tahminî gemi kalkışı veya bankaya ulaşma tarihi buraya otomatik kopyalanmaz.
+- Evrak mukabili bölüm: firma açıklamasına göre evrakın alıcının bankasına ulaştığı tarih (`BANK_RECEIPT`) + seçilen gün. Bu tarih evrakın görülme/ibraz tarihinden ayrı bir seçenek olarak tutulur.
+- D/P at sight bölümü: görülme/ibraz tarihi, 0 ek gün. Yüzde ve açıklama düzenlenebilir; tarih esası/gün sayısı yöntem kuralına bağlıdır. 30/60/90 gün eklemek için uygun vadeli yöntem seçilmelidir. Bu kural hem arayüzde hem sunucu doğrulamasında uygulanır. Sadece şablon adını değiştirip gerçekte D/P at sight yazan bir açıklamaya vade eklemek de engellenir.
+- D/A için firma teyidi bekleyen başlangıç varsayımla değiştirilmez. Sözleşmeye göre ayrıca seçilebilir.
+
+Eksik olay tarihi bekleniyor olarak kalır; gerçek olay tarihi geleceğe girilemez. Görülme/bankaya ulaşma tarihi girmek tahsilat oluşturmaz ve borcu kapatmaz. Gecikme veya belge yöntemi sevkiyatı otomatik engellemez. Eski sözleşme metinleri, vadeler, tahsilatlar ve kayıtlı belge sürümleri yeniden yazılmaz. Önceden kaydedilmiş yöntem/vade çelişkisi varsa detay ve rapor uyarır; kullanıcı revizyonla kontrol eder. Böyle bir kaydı güncellemek üzere tarihi sıfırlamak veya geçmiş borcu kaydırmak otomatik yapılmaz. Önceki bölümdeki sınırsız şablon gün/esas esnekliği, bu teyit edilmiş yöntem kuralları için sınırlandırılmıştır.
+
+Doğrulama: `tests/documentary-payments.mjs` B/L evrak tarihi ve bankaya ulaşma tarihinin farklı vadelerini, vadesiz D/P kontrolünü (özel planda da), karma %20/%80 planını ve gerçek yöntem filtresini, API kurallarını, olay tarihi tamamlama, tahsilat oluşmaması, geçmiş kayıtların korunması ve çelişki uyarılarını test eder. Esneklik testleri, yüzdelerin açık kalmasını ve yöntem kurallarının korunmasını birlikte kontrol eder.
+
+
+## 27 Aralık 2026 — Yurt dışı opsiyonlu römork pilotu
+
+- Kaynaklar: SINGLE AXLE ve POOL TYPE TRAILER fiyat listeleri, REV1 / 25.12.2026. PDF tablolarındaki 4 tek dingil ve 7 havuz kasa tandem model işlendi.
+- Yalnızca yurt dışı ana mamul siparişlerinde “Opsiyonlu Römorklar” seçimi. Fiyatlar elle girilir; EUR katalog bedelleri yalnızca örnek olarak görünür. Opsiyon fiyatı uydurulmaz.
+- Ana ürün kimliği ve Römorklar kategorisi korunur; donanımlar sipariş kaleminde doğrulanmış sürümlü anlık kopya olarak saklanır. Aynı model farklı donanımlarla ayrı satırlara eklenebilir; aynı donanım tekrarında miktar artırılır.
+- Katalogda bulunmayan 20 ton havuz kasa modelinin yalnızca yurt dışı konfigürasyonunda seçilebilen kaydı eklendi. Üretici model kodu verilmediğinden ÇE kodu uydurulmadı.
+- Yurt dışı referans ölçüleri ortak ürün teknik kartına veya yurt içi ölçülere yazılmaz. Ton kapasitesi makinenin ağırlığı değildir. Üç yöne damper yalnızca tek dingilli listededir; havuz kasada merdiven/su deposu standarttır.
+- Donanım bilgisi sipariş detayı, kopya, revizyon, sevkiyat seçimi ve sevk formu, sipariş PDF’si ve ihracat belge kaynaklarına taşınır. Model raporundaki toplulaştırma korunur; ürün raporuna kalem bazlı donanım/teslim/kalan sevk detayı ve CSV eklenir.
+- Sevkiyat/iade geçmişi veya kesinleşmiş ihracat belgesi olan kalemin donanımı değiştirilemez. Fiyat revizyonunda alanı göndermeyen istemcilerde kayıtlı donanım korunur; taslakta belirsiz silmeye izin verilmez. Donanım değişikliği revizyon geçmişinde tutulur.
+- Geçmiş serbest metin römork siparişleri dönüştürülmez. Fiziksel uyumluluğu belgede belirtilmeyen ek donanımların üretim teyidi gerekir; ek ilaveler için hacim/ölçü tahmini yapılmaz.
+- Otomatik testler geçici veritabanında çalışır. Yerel ekran denemesinde sipariş/tahsilat kaydı oluşturulmaz.
+
+- Doğrulama sonucu: `npm run verify` başarılı (tip denetimi, ESLint, tüm API/UI yardımcı testleri, üretim derlemesi ve katalog varlıkları çalışma testi). Son revizyon geçmişi UI değişiklikleri ayrıca ESLint ile kontrol edildi; `git diff --check` temiz.
+- Yerel SQLite yedeği alınıp bütünlüğü doğrulandı. Uygulama başlangıcı ve kayıtsız tarayıcı denemesi sonrasında satışlar, kalemler, cariler, hesap hareketleri, ödeme vadeleri, sevkiyatlar, sevkiyat kalemleri ve tahsilatların önceki verileri değişmedi.
+- Tarayıcıda yurt dışı alıcı seçildiğinde pilot alanının açılması, farklı donanımlı iki aynı model satırı, sıfır başlangıç satış fiyatı, 20 ton havuz kasa modeli ve konsolda hata bulunmaması doğrulandı. Geçici sepet kalemleri kaldırıldı; sipariş kaydedilmedi. Canlıya gönderim yapılmadı.
+
+
+## 27 Aralık 2026 — Sipariş bölgesi ve özet okunurluğu
+
+- Selin (ALL sorumluluk alanı) için gizli bir yurt dışı yetki kısıtlaması bulunmadı. İncelenen yerel veritabanında 3 yurt içi ve 32 yurt dışı aktif cari vardı; alfabetik sıralama yurt dışı firmaları başta gösteriyordu. Canlı cari sayılarıyla yerel veriler aynı varsayılmaz.
+- Sipariş oluşturma ekranına Tüm cariler / Yurt içi sipariş / Yurt dışı sipariş seçimleri ve gerçek erişilebilir cari sayıları eklendi. Ayrı veri modeli oluşturulmadı; mevcut sipariş/rapor/şirket ayrımı korundu. Siparişler listesinde de bölge seçimi ve yeni siparişe açık bölge aktarımı eklendi.
+- Yeni siparişin cari listesi, önceki raporun market/Agro filtresini sessizce devralmaz. Sunucudaki sorumluluk kısıtlamaları korunur. Cari seçeneklerinde yurt içi/yurt dışı ve ülke yazılır. Bölge değişiminde kapsam dışı seçili cari ve avans temizlenir; ÇELPA'dan yurt içine geçişte ÇELMAK cari hesapları yeniden okunur.
+- Beyaz kurumsal özet zemini ile eski koyu tema beyaz yazı renginin çakışması düzeltildi. Tutarlar koyu, genel toplam kırmızı ve düğme kurumsal renkte. Dar form alanları için tek kolon ve ürün kalemi yerleşimi eklendi.
+- Selin oturumuyla yurt içi üç cari ve yurt dışı 32 cari tarayıcıda doğrulandı. Kaydedilmemiş 2.000 TL'lik kalemde özet tutarlarının renkleri ve toplamları kontrol edildi; 1366 ve 1920 piksel genişlikte yatay taşma görülmedi. Deneme sekmesi kaydetmeden kapatıldı.
+- Kullanıcının yerelde oluşturduğu sipariş silinmez veya canlıya taşınmaz. `data/` Git dışında; `git ls-files data` boş. Veritabanı/yedekler kod paketine eklenmez.
+
+- Son kontrol: `npm run verify` başarılı. Eski `bolge` bağlantıları ve ÇELPA liste sekmesi ayrımı sonrası hedefli test/ESLint ve üretim derlemesi tekrar başarılı; `git diff --check` temiz. Canlıya gönderim yapılmadı.
+
+
+## 27 Aralık 2026 — Bölge yetkileri ve teslim akışı
+
+- Yeni `users.market_access` alanı mevcut rollere ek bir sınırdır. Bülent e-posta hesabı FOREIGN; Serkan ve Zafer'in belirtilen hesapları DOMESTIC kapsamındadır. Var olan unvan, parola ve geçmiş kayıtlar değiştirilmez. Zafer yurt içi onay yetkisini korur; Çiğdem gibi tam kapsamlı yöneticiler iki tarafı görür.
+- Kapsam sınırı ADMIN rolü için de geçerlidir. Koleksiyonlar, rapor/CSV, doğrudan cari/sipariş/sevkiyat/evrak kimlikleri, iç içe mutasyon referansları, onaylar, bildirim metni/sayısı, genel arama ve sorumluluk devri sunucuda kontrol edilir. Dar kapsamlı hesaplar genel kullanıcı yönetimi ve tüm işletmeyi içeren audit/purchasing-sync ekranlarına erişmez.
+- Sorumluluk profili ile cari bölgesi ayrı tutuldu. Yurt dışı profili kendi sorumlu olduğu siparişlerde revizyon, ödeme ve sevkiyat yapar. Ortak kayıtlarda önceki tek işlem sorumlusu kuralı korunur. Yurt içi kullanıcılar ihracat dosyası, teklif, dış ödeme raporu ve ihracata özel model ekranlarını görmez.
+- Römork seçicisinde Türkçe donanım grupları, arama, seçilen opsiyonlar, temizleme ve dört temel teknik bilgi kartı eklendi. Teknik ayrıntı ve standartlar açılır alanda. Saklanan donanım ve İngilizce belge açıklamaları korunur; örnek fiyat yine satış fiyatına aktarılmaz.
+- Sipariş detayında kesinleşme, sevkiyat, ihracat belgeleri ve ödeme takibi ayrı adımlar olarak gösterilir. Sevkiyat ve dosya/belge bağlantıları yetkiye ve sahipliğe göre çıkar. Dosya varsa mevcut dosya açılır; proforma, ticari fatura, paketleme listesi ve sevk formu ilgili kayda götürür. Kesinleşmenin tahsilat veya sevk anlamına gelmediği açıkça yazılır.
+- Ürün ve sipariş raporunda sipariş metriği siparişlere; cari metriği rapordaki carilere (pasifler dahil); ürün metriği filtrelenmiş ürün tablosuna gider. Bayi/model raporu ve ürün/sipariş raporu birlikte korunur.
+- Eksik firma/ürün/teslim bilgileri ve örnekler 3 sayfalık PDF olarak hazırlandı, görsel kontrolden geçirildi ve kaydedildi. Firma teyidi beklenen adres/banka/teknik bilgiler uydurulmaz. PDF formları resmi e-Fatura veya e-İrsaliye gönderimi yerine sunulmaz; sağlayıcı henüz belirlenmemiştir.
+- Kapsam testleri ve tüm mevcut `npm run verify` kontrolleri geçti. Eklenen yurt dışı sevkiyat/dosya ve adım ekranı render testi ayrıca geçti. 8 yerel cari/finans/sipariş/sevkiyat tablosu değişiklik öncesi SHA-256 ve satır sayılarıyla aynı. Kullanıcının yerel deneme siparişi korunur; veri klasörü Git dışında. Canlıya gönderim yapılmadı.
+
+
+### 27 Aralık — düzenleme onayı ve görünür değişiklik geçmişi
+
+- Mevcut iş kaydı PUT/PATCH/DELETE işlemleri ve revizyon, iade, ters kayıt, onay kararı, belge kesinleştirme gibi durum değişikliklerine ortak onay/gerekçe penceresi eklendi. Okuma, bildirim okundu işareti, oturum açma ve yeni sipariş kaydı bu pencereye dahil değildir.
+- Mevcut ayrıntılı finansal onayını alan avans/tahsilat düzeltmeleri ikinci kez aynı onayı istemeden gerekçeyi kayda aktarır.
+- Eski/yeni değerler formda mevcutsa gösterilir; parola ve gizli alanlar önizlemeye veya genel kayıt geçmişine alınmaz. Tüm kalem/ödeme planı kontrolünün formdan yapılması gerektiği açıkça belirtilir.
+- Audit kayıtlarına gerekçe, istemci onayı ve şirket kapsamı eklendi. İşlem Geçmişi ve CSV gerekçeyi gösterir. Cari ve sipariş detaylarında son 100 işlemlik değişiklik geçmişi bulunur; eski kayıtların mevcut reason alanı da okunur.
+- Sipariş formundaki isim ayrı bir işlemle düzenlenebilir. Giriş yapan kullanıcı değiştirilmez; eski değer kontrolü eşzamanlı değişikliği engeller. Kesinleşmiş ihracat belge sürümleri korunur.
+- Muhasebe tutarları doğrudan geçmişten silinmez; mevcut revizyon/ters kayıt akışları ve rol, bölge, sorumluluk sınırları korunur.
+- Yeni test: tests/change-confirmation.mjs — vazgeçmede sıfır istek, gerekçe/kimlik kaydı, gizli alanların dışlanması, şirket/bölge izolasyonu ve eski değer çakışması.
+- Yerel sekiz iş tablosu yedekle satır bazında karşılaştırıldı: cari, sipariş, kalem, muhasebe hareketi, vade, sevkiyat, sevkiyat kalemi ve tahsilat verileri değişmedi. Canlıya veri aktarımı yapılmadı.
+- Eksik bilgiler PDF'inin D/A vade başlangıcı ve tam İngilizce ödeme cümlesi soruları güncellendi. Yanıt gelmeden yeni D/A başlangıç varsayımı uygulanmadı.

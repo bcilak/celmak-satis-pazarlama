@@ -51,8 +51,8 @@ export function AdvanceCorrections({ customerId, receipts, opening, canEdit, onS
     mutationLock.current=true;setBusy(true); setError("");
     try {
       const result = r
-        ? await api<{ message: string }>(`/receipts/${r.id}`, { method: "PUT", body: JSON.stringify({ method: form.method, receiptDate: form.date, amount: form.amount, exchangeRate: r.exchangeRate, reference: form.reference || undefined, note: form.note || undefined, reason: form.reason }) })
-        : await api<{ message: string }>(`/customers/${customerId}/opening-balance`, { method: "PUT", body: JSON.stringify({ expectedAmount:openingBase??opening?.amount, amount: form.side === "DEBT" ? form.amount : -form.amount, date: form.date, reason: form.reason }) });
+        ? await api<{ message: string }>(`/receipts/${r.id}`, { method: "PUT",confirmationHandled:true, body: JSON.stringify({ method: form.method, receiptDate: form.date, amount: form.amount, exchangeRate: r.exchangeRate, reference: form.reference || undefined, note: form.note || undefined, reason: form.reason }) })
+        : await api<{ message: string }>(`/customers/${customerId}/opening-balance`, { method: "PUT",confirmationHandled:true, body: JSON.stringify({ expectedAmount:openingBase??opening?.amount, amount: form.side === "DEBT" ? form.amount : -form.amount, date: form.date, reason: form.reason }) });
       setEditing(null);
       onSaved(result.message);
     } catch (e) {
@@ -68,7 +68,7 @@ export function AdvanceCorrections({ customerId, receipts, opening, canEdit, onS
     if(reason.trim().length<3){setError("İptal nedeni en az 3 karakter olmalıdır.");return;}
     mutationLock.current=true;setBusy(true);setError("");
     try {
-      const result = await api<{ message: string }>(`/receipts/${r.id}/reverse`, { method: "POST", body: JSON.stringify({ reason: reason.trim() }) });
+      const result = await api<{ message: string }>(`/receipts/${r.id}/reverse`, { method: "POST",confirmationHandled:true, body: JSON.stringify({ reason: reason.trim() }) });
       onSaved(result.message);
     } catch (e) {
       setError((e as Error).message);

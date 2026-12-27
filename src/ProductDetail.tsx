@@ -1,3 +1,4 @@
+import {ProductTechnicalEditor} from './ProductTechnicalEditor';
 import {BusinessNavLink as NavLink} from "./BusinessFilterControls";
 import {PartReferencePrices} from "./SpareCatalogPicker";
 import { useParams } from "react-router-dom";
@@ -56,6 +57,7 @@ export function ProductDetail() {
           açın.
         </p>
       </section>
+      <ProductTechnicalEditor id={data.id}/>
     </>
   );
 }

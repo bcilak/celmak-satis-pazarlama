@@ -17,7 +17,7 @@ export function AdvanceBalanceEditor({customerId,balance,onSaved}:{customerId:nu
     const current=base>0?`${money(base)} cari borcu`:`${money(-base)} kullanılabilir avans`;
     if(!window.confirm(`Avans bakiyesini değiştirmek istediğinize emin misiniz?\n\nMevcut durum: ${current}\nYeni kullanılabilir avans: ${money(amount)}\nCari etkisi: ${money(Math.abs(difference))} ${difference>0?"borç":"alacak"} düzeltmesi\nNeden: ${reason}\n\nBu işlem gerçek cari bakiyesini değiştirir ve işlem geçmişine kaydedilir.`))return;
     setBusy(true);setError("");
-    try{const result=await api<{message:string}>(`/customers/${customerId}/advance-balance`,{method:"PUT",body:JSON.stringify({amount,expectedBalance:base,reason})});setOpen(false);onSaved(result.message);}
+    try{const result=await api<{message:string}>(`/customers/${customerId}/advance-balance`,{method:"PUT",confirmationHandled:true,body:JSON.stringify({amount,expectedBalance:base,reason})});setOpen(false);onSaved(result.message);}
     catch(e){setError(e instanceof Error?e.message:"Kaydedilemedi.");}finally{setBusy(false);}
   };
   if(!open)return <button type="button" className="mini-btn" onClick={()=>{setBase(balance);setAmount(Math.max(0,-balance));setReason("");setError("");setOpen(true);}}><Pencil/>Avans bakiyesini düzenle</button>;

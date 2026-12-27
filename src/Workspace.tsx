@@ -1,6 +1,6 @@
 import {BusinessNavLink as NavLink} from "./BusinessFilterControls";
 import { useEffect, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Search, X, RefreshCw, ArrowRight, ClipboardList } from "lucide-react";
 import { api } from "./api";
 import { useRemoteResource } from "./useRemoteResource";
@@ -38,6 +38,7 @@ const label = (status: string) =>
 const scopeText = () => "Cari kayıtları";
 
 export function GlobalSearch({ user }: { user: User }) {
+  const location=useLocation();
   const [open, setOpen] = useState(false),
     [query, setQuery] = useState(""),
     [active, setActive] = useState(0),
@@ -52,7 +53,7 @@ export function GlobalSearch({ user }: { user: User }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
-  const key = query.trim() + "#" + retry + "#" + generation;
+  const key = query.trim() + "#" + retry + "#" + generation + "#" + location.search;
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
       if (!event.repeat && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {

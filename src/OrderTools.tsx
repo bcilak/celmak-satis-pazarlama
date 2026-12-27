@@ -1,3 +1,11 @@
+import {TrailerConfigurator,TrailerDetails,TrailerOptions} from './TrailerConfigurator';
+import {trailerInput,trailerProfiles} from './trailerConfigurations';
+import {companies,type Company} from './companies';
+import {ForeignPaymentEditor} from './ForeignPaymentEditor';
+import {defaultForeignTerms} from './foreignPayments';
+import {foreignTermsEnglish,type ForeignTerms} from './foreignPayments';
+import {downloadCsv} from './csv';
+import {marketLabels,leadSourceLabels} from './businessFilters';
 import {BusinessNavLink as NavLink} from "./BusinessFilterControls";
 import { RecordLink } from "./RecordLink";
 import { reportOrdersLink } from "./recordLinks";
@@ -12,7 +20,7 @@ import { useUnsavedChanges } from "./useUnsavedChanges";
 import { UnsavedChangesDialog } from "./UnsavedChangesDialog";
 import { RevisionRequests, type RevisionRequest } from "./RevisionReview";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, ChartColumn, PencilLine, Pencil, Plus, Printer, StickyNote, TriangleAlert, Undo2, X } from "lucide-react";
 import { api } from "./api";
 import celmakLogo from "./assets/celmak-logo.jpg";
@@ -243,21 +251,22 @@ function PrintFrame({ title, fileName, children, shipment = false }: { title: st
 }
 
 type SaleDoc = {
+  exportFiles?:{id:number;number:string;title:string}[];
   approvalHistory?:import('./ApprovalHistory').ApprovalHistoryEntry[];
   paymentSummary?:{recorded:boolean;balanceTry:number|null;outstandingTry:number|null;creditTry:number|null};
   sale: {
-    id: number; number: string; status: string; note?: string; paymentMethod: string; shortfallAmount?: number; shortfallPolicy?: string | null; overpaymentAmount?: number; overpaymentPolicy?: string | null; cardInstallments?: number | null; orderKind?: "MACHINE" | "SPARE_PART";
+    id: number; number: string; status: string; company?:Company;issuerSnapshot?:string|null;sourceQuoteId?:number;sourceQuoteRevision?:number;sourceQuoteNumber?:string;note?: string; foreignPaymentTerms?:string|null; paymentMethod: string; shortfallAmount?: number; shortfallPolicy?: string | null; overpaymentAmount?: number; overpaymentPolicy?: string | null; cardInstallments?: number | null; orderKind?: "MACHINE" | "SPARE_PART";
     subtotal: number; vatTotal: number; grandTotal: number; downPayment: number; advanceAmount: number;
     currency: string; exchangeRate: number; createdAt: string; orderDate?: string; approvedAt?: string | null;
     customerId: number; customerCode: string; customerName: string; customerIsTest?: number; customerTaxNumber?: string; customerTaxOffice?: string; customerPhone?: string; customerEmail?: string; customerCity?: string; customerDistrict?: string; customerAddress?: string;
     approvalRequired?:number;advanceAppliedTry?:number;responsibleUserId?:number;isForeign?:number;formName?: string | null; createdBy: string; approvalAssignee?: string;
   };
-  items: { id: number; productId: number; code: string; name: string; unit: string; model?: string; productGroup?: string; quantity: number; unitPrice: number; vatRate: number; lineTotal: number; shippedQuantity: number; deliveredQuantity?:number; returnedQuantity: number }[];
-  schedule: { id: number; sequenceNo: number; paymentType: string; dueDate: string; amount: number; paidAmount: number; currency: string; status: string; instrumentId?: number | null; instrumentNumber?: string | null; instrumentStatus?: string | null }[];
+  items: { trailerConfigJson?:string|null; id: number; productId: number; code: string; name: string; unit: string; model?: string; productGroup?: string; quantity: number; unitPrice: number; vatRate: number; lineTotal: number; shippedQuantity: number; deliveredQuantity?:number; returnedQuantity: number }[];
+  schedule: { id: number; sequenceNo: number; paymentType: string; dueDate: string; foreignLabel?:string;dueBasis?:string;baseDate?:string;termDays?:number;amount: number; paidAmount: number; currency: string; status: string; instrumentId?: number | null; instrumentNumber?: string | null; instrumentStatus?: string | null }[];
   shipments: { id: number; number: string; status: string; plannedDate: string; actualDate?: string; dispatchNumber?: string; deliveryAddress?: string }[];
   returns: { id: number; number: string; returnDate: string; reason: string; subtotal: number; vatTotal: number; grandTotal: number; currency: string; createdBy: string; items: { quantity: number; lineTotal: number; name: string; code: string; unit: string }[] }[];
   revisionRequests?: RevisionRequest[];
-  amendments?: { id: number; number: string; amendmentDate: string; reason: string; previousTotal: number; newTotal: number; difference: number; currency: string; settlement: string; settlementDueDate?: string | null; createdBy: string; changes: { product: string; oldQuantity: number; newQuantity: number; oldTotal: number; newTotal: number }[]; paymentPlan?: { replaced: { paymentType: string; dueDate: string; amount: number; instrumentNumber?: string | null }[]; plan: PlanRow[] } | null }[];
+  amendments?: { id: number; number: string; amendmentDate: string; reason: string; previousTotal: number; newTotal: number; difference: number; currency: string; settlement: string; settlementDueDate?: string | null; createdBy: string; changes: { oldConfig?:string|null;newConfig?:string|null;product: string; oldQuantity: number; newQuantity: number; oldTotal: number; newTotal: number }[]; paymentPlan?: { replaced: { paymentType: string; dueDate: string; amount: number; instrumentNumber?: string | null }[]; plan: PlanRow[] } | null }[];
 };
 export type { SaleDoc };
 
@@ -293,11 +302,13 @@ function SalePrintContent({id}:{id:string|undefined}) {
   const activeShipments = data.shipments.filter((x) => x.status !== "CANCELLED").sort((a, b) => a.plannedDate.localeCompare(b.plannedDate));
   const firstShipment = activeShipments[0];
   const shipmentAddress = firstShipment?.deliveryAddress || address;
+  const noVat=Boolean(s.isForeign)&&s.vatTotal===0&&data.items.every(item=>item.vatRate===0);
   const vatRates = Array.from(new Set(data.items.map((x) => x.vatRate))).sort((a, b) => a - b);
   const vatLabel = vatRates.length === 1 ? `% ${vatRates[0]} KDV` : `KDV (${vatRates.map((r) => `%${r}`).join(", ")})`;
   const approved = s.status === "APPROVED" || s.status === "COMPLETED";
   const installments = data.schedule.filter((x) => x.sequenceNo > 0).sort((a, b) => a.sequenceNo - b.sequenceNo);
-  const method = paymentMethodLabels[s.paymentMethod] || s.paymentMethod;
+  const issuer=s.issuerSnapshot?JSON.parse(s.issuerSnapshot):companies[s.company||"CELMAK"];
+  const method = s.foreignPaymentTerms?foreignTermsEnglish(JSON.parse(s.foreignPaymentTerms) as ForeignTerms):paymentMethodLabels[s.paymentMethod] || s.paymentMethod;
   const blankRows = Math.max(0, ORDER_FORM_ROWS - data.items.length);
   return (
     <PrintFrame title={`${s.number} sipariş formu`} fileName={`${s.number} Siparis Formu`}>
@@ -308,7 +319,8 @@ function SalePrintContent({id}:{id:string|undefined}) {
       <div className="order-form">
         {!!s.customerIsTest&&<p className="shipment-status-notice"><b>TEST CARİSİ — GERÇEK İŞLEM DEĞİLDİR</b></p>}
         <header className="of-head">
-          <img src={celmakLogo} alt="Çelmak Tarım Makinaları" />
+          {s.company==='CELPA'?<strong style={{fontSize:32}}>ÇELPA</strong>:<img src={celmakLogo} alt="Çelmak Tarım Makinaları" />}
+          {s.isForeign||s.company==='CELPA'?<div className="of-company"><span>{issuer.legalName}</span><span>{issuer.address}</span><span>{issuer.tax}</span><span>Sıra No: {serial}</span></div>:<>
           <div className="of-company">
             <span>ÇELMAK TARIM MAKİNALARI TİC. SAN. LTD. ŞTİ.</span>
             <span>Yeni Sanayi Sitesi 48. Sokak No:8 Balıkesir / TÜRKİYE</span>
@@ -318,6 +330,7 @@ function SalePrintContent({id}:{id:string|undefined}) {
               <span>Sıra No : {serial}</span>
             </span>
           </div>
+          </>}
           {!approved && <div className="of-stamp">{statusLabels[s.status] || s.status}</div>}
         </header>
         <h1 className="of-title">SİPARİŞ FORMU</h1>
@@ -328,7 +341,7 @@ function SalePrintContent({id}:{id:string|undefined}) {
             <tr><th>ADRESİ</th><td>{address}</td><th>SEVK TARİHİ</th><td>{shortDate(firstShipment?.actualDate || firstShipment?.plannedDate)}</td></tr>
             <tr><th>SEVKİYAT ADRESİ</th><td>{shipmentAddress}</td><th>VERGİ DAİRESİ</th><td>{s.customerTaxOffice}</td></tr>
             <tr><th>TELEFON</th><td>{s.customerPhone}</td><th>TC/VERGİ NO</th><td>{s.customerTaxNumber}</td></tr>
-            <tr><th>FAX/ E-POSTA</th><td>{s.customerEmail}</td><th>TEKLİF NO</th><td></td></tr>
+            <tr><th>FAX/ E-POSTA</th><td>{s.customerEmail}</td><th>TEKLİF NO</th><td>{s.sourceQuoteNumber}{s.sourceQuoteRevision?` / R${s.sourceQuoteRevision}`:""}</td></tr>
           </tbody>
         </table>
         <table className="of-items">
@@ -339,7 +352,7 @@ function SalePrintContent({id}:{id:string|undefined}) {
           <tbody>
             {data.items.map((item) => (
               <tr key={item.id}>
-                <td>{item.name}{item.model && item.model !== item.name ? <small> · {item.model}</small> : null}</td>
+                <td>{item.name}<TrailerDetails raw={item.trailerConfigJson} expanded/>{item.model && item.model !== item.name ? <small> · {item.model}</small> : null}</td>
                 <td className="num">{qty(item.quantity)}</td>
                 <td className="center">{(item.unit || "ADET").toLocaleUpperCase("tr-TR")}</td>
                 <td className="num">{money(item.lineTotal / item.quantity, cur)}</td>
@@ -359,11 +372,12 @@ function SalePrintContent({id}:{id:string|undefined}) {
             <tr className="of-tall"><td rowSpan={2} className="center">ÖDEME</td>
               <td rowSpan={2} className="of-payment">
                 <b>{method}{s.paymentMethod === "CREDIT_CARD" && s.cardInstallments && s.cardInstallments > 1 ? ` · ${s.cardInstallments} taksit` : ""}</b>
+                {s.foreignPaymentTerms&&<span>Current payment terms; previously paid sections and revision history are retained separately.</span>}
                 {s.downPayment > 0 && <span>Peşinat: {money(s.downPayment, cur)}</span>}
                 {data.paymentSummary?.recorded&&<span>Bakiye yalnızca bu siparişe bağlanan cari hareketlerden hesaplanır. Genel cari ödemeleri ve toplam bakiye cari ekstresinde izlenir.</span>}
                 {s.advanceAmount > 0 && <span>Avanstan mahsup: {money(s.advanceAmount, cur)} · TL bakiyeden {money(s.advanceAppliedTry??s.advanceAmount*s.exchangeRate)} · sipariş kuru {qty(s.exchangeRate)}</span>}
                 {installments.map((row) => (
-                  <span key={row.id}>{row.sequenceNo}. vade tarihi: {shortDate(row.dueDate)} · {paymentMethodLabels[row.paymentType] || row.paymentType} · {money(row.amount, row.currency)}</span>
+                  <span key={row.id}>{row.sequenceNo}. vade tarihi: {row.dueDate?shortDate(row.dueDate):"Date pending"} · {row.foreignLabel||paymentMethodLabels[row.paymentType] || row.paymentType} · {money(row.amount, row.currency)}</span>
                 ))}
                 {cur !== "TRY" && <span>Döviz: {cur} · Kur {qty(s.exchangeRate)} · TL karşılığı {money(s.grandTotal * s.exchangeRate)}</span>}
                 {s.note && <span className="of-note">Not: {s.note}</span>}
@@ -371,10 +385,10 @@ function SalePrintContent({id}:{id:string|undefined}) {
               </td>
               <td>TOPLAM</td><td className="num"><b>{money(s.grandTotal, cur)}</b></td></tr>
             <tr className="of-tall"><td>{data.paymentSummary?.recorded?"BAKİYE (TL):":"PLANLANAN BAKİYE:"}</td><td className="num">{data.paymentSummary?.recorded?money(data.paymentSummary.outstandingTry??0):money(remaining, cur)}{(data.paymentSummary?.creditTry||0)>0&&<small>Siparişe bağlı alacak: {money(data.paymentSummary!.creditTry!)}</small>}</td></tr>
-            <tr><td rowSpan={3} className="center of-last">{printedName.toLocaleUpperCase("tr-TR")} </td>
-              <td rowSpan={3} className="of-approval of-last"><b>MÜŞTERİ ONAYI:</b></td>
+            <tr><td rowSpan={noVat?2:3} className="center of-last">{printedName.toLocaleUpperCase("tr-TR")} </td>
+              <td rowSpan={noVat?2:3} className="of-approval of-last"><b>MÜŞTERİ ONAYI:</b></td>
               <td>ARA TOPLAM</td><td className="num">{money(s.subtotal, cur)}</td></tr>
-            <tr><td>{vatLabel}</td><td className="center">DAHİL <small>({money(s.vatTotal, cur)})</small></td></tr>
+            {!noVat&&<tr><td>{vatLabel}</td><td className="center">DAHİL <small>({money(s.vatTotal, cur)})</small></td></tr>}
             <tr><td>GENEL TOPLAM</td><td className="num"><b>{money(s.grandTotal, cur)}</b></td></tr>
           </tbody>
         </table>
@@ -408,18 +422,22 @@ export function ShipmentPrint() {
 /* ------------------------------------------------------------------ */
 
 type ReportRow = {
-  customerId: number; customerCode: string; customerName: string; customerCity?: string; isDealer: number;
+  customerId: number; customerCode: string; customerName: string; customerCity?: string; isDealer: number; productCode:string;
   productId: number; productName: string; model?: string; productGroup?: string; productSubgroup?: string;
   quantity: number; returnedQuantity: number; shippedQuantity: number; tryTotal: number; orderCount: number;
 };
 type Report = { from: string; to: string; includePending: boolean; rows: ReportRow[] };
 
 export function MachineReport() {
-  const [from, setFrom] = useState(`${todayIso().slice(0,4)}-01-01`);
-  const [to, setTo] = useState(todayIso());
-  const [includePending, setIncludePending] = useState(false);
-  const [dealersOnly, setDealersOnly] = useState(true);
-  const [tab, setTab] = useState<"models" | "dealers">("models");
+  const [params,setParams]=useSearchParams();
+  const from=params.get('from')||`${todayIso().slice(0,4)}-01-01`,to=params.get('to')||todayIso();
+  const includePending=params.get('includePending')==='true',dealersOnly=params.get('dealersOnly')!=='false';
+  const tab=params.get('reportView')==='dealers'?'dealers':'models';
+  const change=(key:string,value:string)=>setParams(current=>{const next=new URLSearchParams(current);next.set(key,value);return next;});
+  const setFrom=(value:string)=>change('from',value),setTo=(value:string)=>change('to',value);
+  const setIncludePending=(value:boolean)=>change('includePending',String(value)),setDealersOnly=(value:boolean)=>change('dealersOnly',String(value));
+  const setTab=(value:'models'|'dealers')=>change('reportView',value);
+  const showReport=(view:'models'|'dealers',onlyDealers:boolean)=>setParams(current=>{const next=new URLSearchParams(current);next.set('reportView',view);next.set('dealersOnly',String(onlyDealers));return next;});
   const dateError=!from||!to?"Başlangıç ve bitiş tarihini seçin.":from>to?"Başlangıç tarihi bitiş tarihinden sonra olamaz.":"";
   const {data,error,loading,reload}=useRemoteResource<Report>(dateError?null:`/reports/machine-orders?orderKind=MACHINE&from=${from}&to=${to}&includePending=${includePending}`);
   const rows = useMemo(() => data?.rows || [], [data]);
@@ -468,10 +486,10 @@ export function MachineReport() {
       <div className="page-head">
         <div>
           <span className="eyebrow">RAPORLAR</span>
-          <h1>Makine sipariş raporu</h1>
+          <h1>Bayi / model raporu</h1>
           <p>Hangi modelden toplam kaç makine sipariş edildiğini ve hangi bayiye kaç adet gittiğini görün.</p>
         </div>
-        <button type="button" className="primary-btn no-print" disabled={!data||!!dateError||loading} onClick={() => window.print()}><Printer /> Yazdır / PDF</button>
+        <div className="head-actions no-print"><button type="button" className="mini-btn" disabled={!data||!!dateError||loading} onClick={()=>downloadCsv('celmak-bayi-model-raporu.csv',['Cari kodu','Cari','Bayi','Kategori','Model / ürün','Ürün kodu','Sipariş','İade','Net adet','Teslim edilen (brüt)','Teslim bekleyen','Net tutar TL'],rows.filter(r=>tab!=='dealers'||!dealersOnly||r.isDealer).map(r=>[r.customerCode,r.customerName,r.isDealer?'Evet':'Hayır',r.productGroup,r.productName,r.productCode,r.quantity,r.returnedQuantity,net(r),r.shippedQuantity,Math.max(0,r.quantity-r.shippedQuantity),r.tryTotal]))}>Filtredeki raporu CSV indir</button><button type="button" className="primary-btn" disabled={!data||!!dateError||loading} onClick={() => window.print()}><Printer /> Yazdır / PDF</button></div>
       </div>
       <div className="no-print"><ReportTabs /></div>
       <section className="panel report-filters no-print">
@@ -480,15 +498,16 @@ export function MachineReport() {
         <label className="check-field"><input type="checkbox" checked={includePending} onChange={(e) => setIncludePending(e.target.checked)} /> Onay bekleyen siparişleri de say</label>
         <small>Sipariş tarihine göre süzülür. İadeler net adet ve tutardan düşülür. Teslim edilen adet brüttür; henüz planlanan sevkiyatlar teslim sayılmaz.</small>
       </section>
+      <p className="info-note">{marketLabels[params.get('market')||'ALL']} · {leadSourceLabels[params.get('leadSource')||'ALL']} · Ana mamul · Sipariş tarihine göre {from} - {to}. İadeler ayrı gösterilir; teslim bekleyen miktar sipariş adedinden brüt teslim edilen adedin çıkarılmasıyla hesaplanır.</p>
       <p className="print-only report-range">{longDate(from)} – {longDate(to)} · {includePending ? "Onaylı + onay bekleyen" : "Yalnızca onaylı"} siparişler</p>
       {dateError&&<p className="error-box" role="alert">{dateError}</p>}
       <ListLoadStatus loading={loading} error={error} onRetry={reload}/>
       {data&&<>
       <div className="metric-grid report-metrics">
-        <button type="button" className="metric drill-card" onClick={()=>{setTab("dealers");setDealersOnly(false);document.getElementById("rapor-detaylari")?.scrollIntoView({behavior:"smooth"});}}><div><small>Toplam makine</small><strong>{qty(totalMachines)}</strong><p>İadeler düşülmüş net adet</p></div></button>
-        <button type="button" className="metric drill-card" onClick={()=>{setTab("dealers");setDealersOnly(false);document.getElementById("rapor-detaylari")?.scrollIntoView({behavior:"smooth"});}}><div><small>Teslim edilen (brüt)</small><strong>{qty(totalShipped)}</strong><p>Teslim bekleyen: {qty(Math.max(0, rows.reduce((s, r) => s + r.quantity, 0) - totalShipped))}</p></div></button>
-        <button type="button" className="metric drill-card" onClick={()=>{setTab("models");setDealersOnly(false);document.getElementById("rapor-detaylari")?.scrollIntoView({behavior:"smooth"});}}><div><small>Model sayısı</small><strong>{modelCount}</strong><p>Sipariş alan farklı model</p></div></button>
-        <button type="button" className="metric drill-card" onClick={()=>{setTab("dealers");setDealersOnly(true);document.getElementById("rapor-detaylari")?.scrollIntoView({behavior:"smooth"});}}><div><small>Bayi sayısı</small><strong>{dealerCount}</strong><p>Bu dönemde sipariş veren bayi</p></div></button>
+        <button type="button" className="metric drill-card" onClick={()=>{showReport("dealers",false);document.getElementById("rapor-detaylari")?.scrollIntoView({behavior:"smooth"});}}><div><small>Toplam makine</small><strong>{qty(totalMachines)}</strong><p>İadeler düşülmüş net adet</p></div></button>
+        <button type="button" className="metric drill-card" onClick={()=>{showReport("dealers",false);document.getElementById("rapor-detaylari")?.scrollIntoView({behavior:"smooth"});}}><div><small>Teslim edilen (brüt)</small><strong>{qty(totalShipped)}</strong><p>Teslim bekleyen: {qty(Math.max(0, rows.reduce((s, r) => s + r.quantity, 0) - totalShipped))}</p></div></button>
+        <button type="button" className="metric drill-card" onClick={()=>{showReport("models",false);document.getElementById("rapor-detaylari")?.scrollIntoView({behavior:"smooth"});}}><div><small>Model sayısı</small><strong>{modelCount}</strong><p>Sipariş alan farklı model</p></div></button>
+        <button type="button" className="metric drill-card" onClick={()=>{showReport("dealers",true);document.getElementById("rapor-detaylari")?.scrollIntoView({behavior:"smooth"});}}><div><small>Bayi sayısı</small><strong>{dealerCount}</strong><p>Bu dönemde sipariş veren bayi</p></div></button>
       </div>
       <div className="detail-tabs no-print" id="rapor-detaylari">
         <button className={tab === "models" ? "active" : ""} onClick={() => setTab("models")}>Model bazında toplam</button>
@@ -522,7 +541,7 @@ export function MachineReport() {
           {dealerBlocks.length ? (
             <div className="table-wrap">
               <table className="report-table">
-                <thead><tr><th>{dealersOnly ? "Bayi" : "Cari"} / model</th><th className="num">Sipariş</th><th className="num">İade</th><th className="num">Net adet</th><th className="num">Teslim edilen (brüt)</th><th className="num">Net tutar (TL)</th></tr></thead>
+                <thead><tr><th>{dealersOnly ? "Bayi" : "Cari"} / model</th><th className="num">Sipariş</th><th className="num">İade</th><th className="num">Net adet</th><th className="num">Teslim edilen (brüt)</th><th className="num">Teslim bekleyen</th><th className="num">Net tutar (TL)</th></tr></thead>
                 <tbody>
                   {dealerBlocks.map((block) => (
                     <DealerBlock key={block.code} block={block} ordersLink={ordersLink}/>
@@ -568,6 +587,7 @@ function DealerBlock({ block,ordersLink }: { ordersLink:(customerId?:number,prod
         <td className="num"><NavLink to={ordersLink(block.lines[0]?.customerId)}>{qty(block.lines.reduce((s, l) => s + l.returnedQuantity, 0))}</NavLink></td>
         <td className="num"><NavLink to={ordersLink(block.lines[0]?.customerId)}>{qty(block.total)}</NavLink></td>
         <td className="num"><NavLink to={ordersLink(block.lines[0]?.customerId)}>{qty(block.lines.reduce((s, l) => s + l.shippedQuantity, 0))}</NavLink></td>
+        <td className="num"><NavLink to={ordersLink(block.lines[0]?.customerId)}>{qty(block.lines.reduce((sum,line)=>sum+Math.max(0,line.quantity-line.shippedQuantity),0))}</NavLink></td>
         <td className="num"><NavLink to={ordersLink(block.lines[0]?.customerId)}>{money(block.lines.reduce((s, l) => s + l.tryTotal, 0))}</NavLink></td>
       </tr>
       {block.lines.map((line) => (
@@ -577,6 +597,7 @@ function DealerBlock({ block,ordersLink }: { ordersLink:(customerId?:number,prod
           <td className="num">{line.returnedQuantity ? <NavLink to={ordersLink(line.customerId,line.productId)}>{qty(line.returnedQuantity)}</NavLink> : "—"}</td>
           <td className="num strong"><NavLink to={ordersLink(line.customerId,line.productId)}>{qty(line.quantity - line.returnedQuantity)}</NavLink></td>
           <td className="num"><NavLink to={ordersLink(line.customerId,line.productId)}>{qty(line.shippedQuantity)}</NavLink></td>
+          <td className="num"><NavLink to={ordersLink(line.customerId,line.productId)}>{qty(Math.max(0,line.quantity-line.shippedQuantity))}</NavLink></td>
           <td className="num"><NavLink to={ordersLink(line.customerId,line.productId)}>{money(line.tryTotal)}</NavLink></td>
         </tr>
       ))}
@@ -646,7 +667,7 @@ export function SaleReturnPanel({ data, canReturn, onDone }: { data: SaleDoc; ca
               <tbody>
                 {returnable.map((item) => (
                   <tr key={item.id}>
-                    <td><b>{item.name}</b><small>{item.code}</small></td>
+                    <td><b>{item.name}</b><small>{item.code}</small><TrailerDetails raw={item.trailerConfigJson}/></td>
                     <td className="num">{qty(item.deliveredQuantity||0)}</td>
                     <td className="num">{qty(item.returnedQuantity)}</td>
                     <td className="num">
@@ -704,7 +725,7 @@ const settlementLabels: Record<string, string> = {
 };
 const addDays = (iso:string,days:number) => addBusinessDays(iso,days);
 
-type AmendLine = { key: string; saleItemId?: number; productId: number; name: string; detail: string; quantity: number; unitPrice: number; vatRate: number; shipped: number; returned: number; original?: { quantity: number; lineTotal: number } };
+type AmendLine = { trailerConfig?:import("./trailerConfigurations").TrailerInput; key: string; saleItemId?: number; productId: number; name: string; detail: string; quantity: number; unitPrice: number; vatRate: number; shipped: number; returned: number; original?: { quantity: number; lineTotal: number } };
 
 export function SaleAmendPanel({ data, canAmend, onDone }: { data: SaleDoc; canAmend: boolean; onDone: (message: string) => void }) {
   const guard=useUnsavedChanges();
@@ -723,6 +744,7 @@ export function SaleAmendPanel({ data, canAmend, onDone }: { data: SaleDoc; canA
   const [error, setError] = useState("");
   // Ödeme planını değiştirme: ödenmemiş ve evrakı teslim alınmamış vadeler iptal edilip yeni plan kurulur.
   const [planMode, setPlanMode] = useState<"KEEP" | "REPLAN">("KEEP");
+  const [exportPlan,setExportPlan]=useState<ForeignTerms>(()=>s.foreignPaymentTerms?JSON.parse(s.foreignPaymentTerms):defaultForeignTerms());
   const [plan, setStoredPlan] = useState<PlanRow[]>([]);
   const setPlan:typeof setStoredPlan=(value)=>{guard.markDirty();setStoredPlan(value);};
   const [planCount, setPlanCount] = useState(1);
@@ -735,12 +757,12 @@ export function SaleAmendPanel({ data, canAmend, onDone }: { data: SaleDoc; canA
   const start = () => {
     guard.allowLeave();
     setStoredLines(data.items.map((item) => ({
-      key: `item-${item.id}`, saleItemId: item.id, productId: item.productId, name: item.name, detail: [item.model, item.code].filter(Boolean).join(" · "),
-      quantity: item.quantity, unitPrice: item.lineTotal / item.quantity, vatRate: item.vatRate,
+      trailerConfig:trailerInput(item.trailerConfigJson),key: `item-${item.id}`, saleItemId: item.id, productId: item.productId, name: item.name, detail: [item.model, item.code].filter(Boolean).join(" · "),
+      quantity: item.quantity, unitPrice: item.lineTotal / item.quantity, vatRate: s.isForeign?0:item.vatRate,
       shipped: item.shippedQuantity, returned: item.returnedQuantity, original: { quantity: item.quantity, lineTotal: item.lineTotal },
     })));
     setReason(""); setError(""); setSearch(""); setSettlement("OPEN_ACCOUNT"); setDate(todayIso()); setDueDate(addDays(todayIso(), 30));
-    setPlanMode("KEEP"); setStoredPlan(replaceable.map((x) => ({ paymentType: x.paymentType, dueDate: x.dueDate, amount: x.amount }))); setPlanCount(Math.max(1, replaceable.length));
+    setPlanMode(s.foreignPaymentTerms?"REPLAN":"KEEP");if(s.foreignPaymentTerms)setExportPlan(JSON.parse(s.foreignPaymentTerms)); setStoredPlan(replaceable.map((x) => ({ paymentType: x.paymentType, dueDate: x.dueDate, amount: x.amount }))); setPlanCount(Math.max(1, replaceable.length));
     setOpen(true);
     if (!products.length) api<Product[]>("/products").then(setProducts).catch((e) => setError(e.message));
   };
@@ -754,7 +776,7 @@ export function SaleAmendPanel({ data, canAmend, onDone }: { data: SaleDoc; canA
   const planTarget = Number(Math.max(0, ["CASH", "CREDIT_CARD"].includes(s.paymentMethod) ? openTotal + difference : newTotal - s.downPayment - s.advanceAmount - returnedTotal - fixedPlanned).toFixed(2));
   const planTotal = Number(plan.reduce((t, x) => t + x.amount, 0).toFixed(2));
   const planMismatch = planMode === "REPLAN" && plan.length > 0 && Math.round(planTotal * 100) !== Math.round(planTarget * 100);
-  const planInvalid = planMode === "REPLAN" && (planMismatch || plan.some((x) => x.amount <= 0 || !x.dueDate || x.dueDate < date) || (!plan.length && planTarget > 0.009 && !replaceable.length));
+  const planInvalid = !s.foreignPaymentTerms && planMode === "REPLAN" && (planMismatch || plan.some((x) => x.amount <= 0 || !x.dueDate || x.dueDate < date) || (!plan.length && planTarget > 0.009 && !replaceable.length));
   const distribute = (count: number) => {
     guard.markDirty();
     const types=distributedPaymentTypes(plan,count);
@@ -770,14 +792,14 @@ export function SaleAmendPanel({ data, canAmend, onDone }: { data: SaleDoc; canA
   const patchPlan = (index: number, change: Partial<PlanRow>) => setPlan((cur) => cur.map((x, i) => (i === index ? { ...x, ...change } : x)));
   const changed = lines.some((l) => !l.original || l.quantity !== l.original.quantity || Math.abs(lineTotal(l) - l.original.lineTotal) > 0.009 || l.vatRate !== data.items.find(x=>x.id===l.saleItemId)?.vatRate);
   const invalid = lines.find((l) => l.quantity < l.shipped || (l.quantity > 0 && l.unitPrice <= 0));
-  const kindOk = (p: Product) => (s.orderKind === "SPARE_PART" ? p.partCategory !== "MACHINE" : p.partCategory === "MACHINE");
+  const kindOk = (p: Product) => !p.exportConfigOnly && (s.orderKind === "SPARE_PART" ? p.partCategory !== "MACHINE" : p.partCategory === "MACHINE");
   const words = search.trim().toLocaleLowerCase("tr-TR").split(/\s+/).filter(Boolean);
   const hits = words.length
     ? products.filter((p) => kindOk(p) && !lines.some((l) => l.productId === p.id) && words.every((w) => `${p.name} ${p.code} ${p.manufacturerModel || ""} ${p.productGroup || ""}`.toLocaleLowerCase("tr-TR").includes(w))).slice(0, 8)
     : [];
   const addProduct = (p: Product) => {
     guard.markDirty();
-    const vat = (VAT_RATES as readonly number[]).includes(p.vatRate) ? p.vatRate : 20;
+    const vat = s.isForeign?0:(VAT_RATES as readonly number[]).includes(p.vatRate) ? p.vatRate : 20;
     const net = s.currency === "TRY" ? p.unitPrice : p.unitPrice / s.exchangeRate;
     setLines((cur) => [...cur, { key: `new-${p.id}`, productId: p.id, name: p.name, detail: [p.manufacturerModel, p.productGroup].filter(Boolean).join(" · ") || p.code, quantity: 1, unitPrice: p.manualPrice ? 0 : Number((net * (1 + vat / 100)).toFixed(2)), vatRate: vat, shipped: 0, returned: 0 }]);
     setSearch("");
@@ -793,10 +815,11 @@ export function SaleAmendPanel({ data, canAmend, onDone }: { data: SaleDoc; canA
         method: "POST",
         body: JSON.stringify({
           amendmentDate: date, reason,
-          items: lines.filter((l) => l.saleItemId || l.quantity > 0).map((l) => ({ saleItemId: l.saleItemId, productId: l.productId, quantity: l.quantity, unitPrice: l.unitPrice, vatRate: l.vatRate })),
+          items: lines.filter((l) => l.saleItemId || l.quantity > 0).map((l) => ({ trailerConfig:l.trailerConfig,saleItemId: l.saleItemId, productId: l.productId, quantity: l.quantity, unitPrice: l.unitPrice, vatRate: s.isForeign?0:l.vatRate })),
           settlement: planMode === "KEEP" && difference > 0 ? settlement : "OPEN_ACCOUNT",
           settlementDueDate: planMode === "KEEP" && difference > 0 && settlement !== "OPEN_ACCOUNT" ? dueDate : undefined,
-          paymentPlan: planMode === "REPLAN" ? plan : undefined,
+          foreignPaymentTerms:s.foreignPaymentTerms?exportPlan:undefined,
+          paymentPlan: !s.foreignPaymentTerms&&planMode === "REPLAN" ? plan : undefined,
         }),
       });
       guard.allowLeave();setOpen(false);
@@ -819,21 +842,22 @@ export function SaleAmendPanel({ data, canAmend, onDone }: { data: SaleDoc; canA
       <RevisionRequests requests={data.revisionRequests||[]}/>
       {open && !pendingRevision && (
         <form className="amend-form" onSubmit={submit} onChange={guard.markDirty}>
-          <p className="info-note">Miktar ve fiyatları değiştirin, ürün ekleyin veya çıkarın. Fiyatlar KDV dahildir. Sevk edilmiş miktarın altına inilemez (azaltmak için iade kullanın). Değişiklikler farklı bir yöneticinin onayına gönderilir. Onaylanana kadar sipariş ve cari değişmez.</p>
+          <p className="info-note">Miktar ve fiyatları değiştirin, ürün ekleyin veya çıkarın. {s.isForeign?"Yurt dışı siparişinde KDV uygulanmaz.":"Fiyatlar KDV dahildir."} Sevk edilmiş miktarın altına inilemez (azaltmak için iade kullanın). {s.approvalRequired===0?"Değişiklikler kaydettiğinizde uygulanır.":"Değişiklikler farklı bir yöneticinin onayına gönderilir. Onaylanana kadar sipariş ve cari değişmez."}</p>
+          {Boolean(s.isForeign)&&s.orderKind==='MACHINE'&&<TrailerConfigurator products={products} onAdd={(p,input)=>setLines(rows=>[...rows,{key:crypto.randomUUID(),productId:p.id,name:p.name,detail:p.manufacturerModel||p.code,quantity:1,unitPrice:0,vatRate:0,shipped:0,returned:0,trailerConfig:input}])}/>}
           <div className="table-wrap">
             <table className="amend-table">
-              <thead><tr><th>Ürün</th><th className="num">Sevk edilen</th><th>Miktar</th><th>Birim fiyat (KDV dahil)</th><th>KDV</th><th className="num">Tutar</th><th /></tr></thead>
+              <thead><tr><th>Ürün</th><th className="num">Sevk edilen</th><th>Miktar</th><th>{s.isForeign?"Birim fiyat":"Birim fiyat (KDV dahil)"}</th>{!s.isForeign&&<th>KDV</th>}<th className="num">Tutar</th><th /></tr></thead>
               <tbody>
                 {lines.map((l) => {
                   const removed = l.quantity === 0;
                   const changedLine = !l.original || l.quantity !== l.original.quantity || Math.abs(lineTotal(l) - l.original.lineTotal) > 0.009;
                   return (
                     <tr key={l.key} className={removed ? "muted-row" : changedLine ? "changed-row" : ""}>
-                      <td><b>{l.name}</b><small>{l.detail}{!l.original ? " · yeni kalem" : l.original.quantity !== l.quantity ? ` · önce ${qty(l.original.quantity)}` : ""}</small></td>
+                      <td><b><RecordLink kind="product" id={l.productId}>{l.name}</RecordLink></b>{l.trailerConfig&&<details><summary>Römork donanımı</summary><TrailerOptions profile={trailerProfiles.find(p=>p.id===l.trailerConfig!.profileId)!} value={l.trailerConfig} onChange={v=>patch(l.key,{trailerConfig:v})} disabled={l.shipped>0||l.returned>0}/></details>}<small>{l.detail}{!l.original ? " · yeni kalem" : l.original.quantity !== l.quantity ? ` · önce ${qty(l.original.quantity)}` : ""}</small></td>
                       <td className="num">{l.original ? qty(l.shipped) : "—"}</td>
                       <td><input className="qty-input" type="number" min={l.shipped} step="1" value={l.quantity} onChange={(e) => patch(l.key, { quantity: Math.max(0, Number(e.target.value)) })} aria-label={`${l.name} miktarı`} />{l.quantity < l.shipped && <small className="danger-text">En az {qty(l.shipped)}</small>}</td>
                       <td><MoneyInput currency={s.currency} value={l.unitPrice} invalid={l.quantity > 0 && l.unitPrice <= 0} onChange={(v) => patch(l.key, { unitPrice: v })} /></td>
-                      <td><select value={l.vatRate} onChange={(e) => patch(l.key, { vatRate: Number(e.target.value) })}>{VAT_RATES.map((r) => <option key={r} value={r}>%{r}</option>)}</select></td>
+                      {!s.isForeign&&<td><select value={l.vatRate} onChange={(e) => patch(l.key, { vatRate: Number(e.target.value) })}>{VAT_RATES.map((r) => <option key={r} value={r}>%{r}</option>)}</select></td>}
                       <td className="num"><b>{money(lineTotal(l), s.currency)}</b></td>
                       <td>{l.original ? <button type="button" className="mini-btn" disabled={l.shipped > 0 || l.returned > 0 || removed} title={l.shipped > 0 ? "Sevk edilmiş kalem çıkarılamaz" : "Kalemi çıkar"} onClick={() => patch(l.key, { quantity: 0 })}><X /></button> : <button type="button" className="mini-btn" title="Kalemi kaldır" onClick={() => setLines((cur) => cur.filter((x) => x.key !== l.key))}><X /></button>}</td>
                     </tr>
@@ -856,6 +880,7 @@ export function SaleAmendPanel({ data, canAmend, onDone }: { data: SaleDoc; canA
               <span>{difference > 0.009 ? "Bayiden alınacak ek tutar (cariye borç)" : difference < -0.009 ? "Bayiye alacak / avans olarak işlenir" : "Tutar değişmiyor"}</span>
             </div>
           </div>
+          {s.foreignPaymentTerms?<><p className="info-note">Bu plan yalnızca yeniden düzenlenebilen, tahsil edilmemiş kısım içindir. Kısmen veya tamamen ödenmiş bölümler korunur. İadeler ve avans dikkate alınır. Yüzdeler aşağıdaki kalan tutara uygulanır.</p><ForeignPaymentEditor value={exportPlan} onChange={setExportPlan} total={planTarget} currency={s.currency} advance={0}/></>:<>
           <div className="amend-plan-mode">
             <b>Ödeme</b>
             <div className="chip-filters">
@@ -905,6 +930,7 @@ export function SaleAmendPanel({ data, canAmend, onDone }: { data: SaleDoc; canA
               <small className="muted-note">Eski vadeler ve henüz teslim alınmamış çek/senetler iptal edilir; yeni çek/senetler Çek ve Senetler ekranında planlı evrak olarak oluşur. Teslim alınmış evrak ve ödenmiş vadeler değişmez.</small>
             </div>
           )}
+          </>}
           <div className="form-grid">
             <label className="field"><span>Revizyon tarihi</span><input type="date" required max={todayIso()} value={date} onChange={(e) => setDate(e.target.value)} /></label>
             <label className="field wide"><span>Revizyon nedeni</span><input required minLength={3} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Örn. Bayi 10 tamburlu yerine 8 tamburlu + 2 silaj istedi" /></label>
@@ -925,7 +951,8 @@ export function SaleAmendPanel({ data, canAmend, onDone }: { data: SaleDoc; canA
                 <b>{a.number} · {longDate(a.amendmentDate)} · {a.createdBy}</b>
                 <small>{a.reason}</small>
                 {a.paymentPlan && <small>Ödeme planı: {a.paymentPlan.replaced.length ? a.paymentPlan.replaced.map((x) => `${planTypeLabels[x.paymentType] || x.paymentType} ${money(x.amount, a.currency)}`).join(", ") : "açık cari"} → {a.paymentPlan.plan.length ? a.paymentPlan.plan.map((x) => `${planTypeLabels[x.paymentType] || x.paymentType} ${shortDate(x.dueDate)} ${money(x.amount, a.currency)}`).join(", ") : "açık cari"}</small>}
-                <small>{a.changes.map((c) => c.oldQuantity === 0 ? `+ ${qty(c.newQuantity)} ${c.product}` : c.newQuantity === 0 ? `− ${c.product} çıkarıldı` : c.oldQuantity !== c.newQuantity ? `${c.product}: ${qty(c.oldQuantity)} → ${qty(c.newQuantity)}` : `${c.product}: fiyat ${money(c.oldTotal, a.currency)} → ${money(c.newTotal, a.currency)}`).join(" · ")}</small>
+                <small>{a.changes.map((c) => c.oldQuantity === 0 ? `+ ${qty(c.newQuantity)} ${c.product}` : c.newQuantity === 0 ? `− ${c.product} çıkarıldı` : c.oldQuantity !== c.newQuantity ? `${c.product}: ${qty(c.oldQuantity)} → ${qty(c.newQuantity)}` : c.oldConfig!==c.newConfig ? `${c.product}: donanım değiştirildi` : `${c.product}: fiyat ${money(c.oldTotal, a.currency)} → ${money(c.newTotal, a.currency)}`).join(" · ")}</small>
+                {a.changes.filter(c=>c.oldConfig!==c.newConfig&&(c.oldConfig||c.newConfig)).map((c,i)=><div key={i}><b>{c.product} · Donanım değişikliği</b><div>Önceki<TrailerDetails raw={c.oldConfig}/>{!c.oldConfig&&<small>Opsiyon profili yok</small>}</div><div>Yeni<TrailerDetails raw={c.newConfig}/>{!c.newConfig&&<small>Opsiyon profili yok</small>}</div></div>)}
               </span>
               <strong className={a.difference > 0 ? "diff-up" : a.difference < 0 ? "diff-down" : ""}>{a.difference > 0 ? "+" : a.difference < 0 ? "−" : ""}{money(Math.abs(a.difference), a.currency)}<small>{a.settlement === "REPLAN" ? settlementLabels.REPLAN : a.difference > 0 ? settlementLabels[a.settlement] + (a.settlementDueDate ? ` · ${longDate(a.settlementDueDate)}` : "") : `${money(a.previousTotal, a.currency)} → ${money(a.newTotal, a.currency)}`}</small></strong>
             </div>
