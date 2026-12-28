@@ -10,6 +10,15 @@ const {createLocalFetch}=await import('./in-process-api.mjs');
 const fetch=createLocalFetch(app);
 async function request(user,path,body,status=200){const r=await fetch('http://localhost/api'+path,{method:body?'POST':'GET',headers:{'x-user-id':String(user),'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});const data=await r.json();assert.equal(r.status,status,JSON.stringify(data));return data;}
 const ayse=db.prepare("SELECT id FROM users WHERE email='cigdem@celmak.com'").get().id;
+ const {renameAdminEmail:correctIdentity}=await import('../server/database.ts');
+ assert.equal(db.prepare('SELECT name FROM users WHERE id=?').get(ayse).name,'Çiğdem Çelik');
+ db.prepare('UPDATE users SET name=? WHERE id=?').run('Ayşe Arslan',ayse);
+ const profileBefore=db.prepare('SELECT * FROM users WHERE id=?').get(ayse);
+ correctIdentity();const profileAfter=db.prepare('SELECT * FROM users WHERE id=?').get(ayse);
+ assert.ok(JSON.stringify({...profileAfter,name:profileBefore.name})===JSON.stringify({...profileBefore}),'Only display name changes; credentials, role and identifiers remain intact');
+ assert.equal(profileAfter.name,'Çiğdem Çelik');
+ const identityEvents=db.prepare("SELECT COUNT(*) n FROM audit_logs WHERE action='USER_DISPLAY_NAME_CHANGED'").get().n;correctIdentity();assert.equal(db.prepare("SELECT COUNT(*) n FROM audit_logs WHERE action='USER_DISPLAY_NAME_CHANGED'").get().n,identityEvents,'Correction is idempotent');
+
 const account=db.prepare('SELECT * FROM users WHERE id=?').get(ayse);
 db.prepare("UPDATE users SET email='ayse@celmak.com' WHERE id=?").run(ayse);
 renameAdminEmail();renameAdminEmail();
@@ -26,7 +35,7 @@ for(const decision of ['REVISION_REQUESTED','REJECTED','APPROVED']){
  const target=decision==='REVISION_REQUESTED'?id:add();
  await request(ayse,`/approvals/${target}/decision`,{decision,reason:'Supervisor decision'});
  const row=db.prepare('SELECT * FROM approvals WHERE id=?').get(target);
- assert.equal(row.assigned_to,2);assert.equal(row.decided_by_user_id,ayse);assert.equal(row.decided_by_email,'cigdem@celmak.com');assert.ok(row.decided_by_name);assert.ok(row.decided_at);
+ assert.equal(row.assigned_to,2);assert.equal(row.decided_by_user_id,ayse);assert.equal(row.decided_by_email,'cigdem@celmak.com');assert.equal(row.decided_by_name,'Çiğdem Çelik');assert.ok(row.decided_at);
  await request(2,`/approvals/${target}/decision`,{decision:'APPROVED'},409);
 }
 const own=add(ayse);assert.equal((await request(ayse,'/approvals')).find(a=>a.id===own).canDecide,false);

@@ -110,6 +110,15 @@ export function ForeignPaymentEditor({
                   : "· Yüzdeleri tamamlayın"
                 : ""}
             </h4>
+            {method === "DA" && (
+              <p className="info-note">
+                D/A vadesi, evrakın alıcının bankasında görüldüğü/ibraz edildiği
+                gerçek tarihten başlar. 30/60/90 veya anlaşılmış gün sayısını
+                girin. Tarih bilinmiyorsa boş bırakın. 3–5 günlük tahsilat farkı
+                asıl vadeye otomatik eklenmez; beklenen tahsilat tarihi ayrıca
+                izlenir.
+              </p>
+            )}
             {issues.length > 0 && (
               <div className="error-box" role="alert">
                 {issues.join(" ")}
@@ -217,7 +226,9 @@ export function ForeignPaymentEditor({
                 <span>
                   {isForeignDirectBasis(row.basis)
                     ? "Beklenen ödeme tarihi"
-                    : "Seçilen olayın gerçekleşen tarihi"}{" "}
+                    : method === "DA"
+                      ? "Evrakın alıcının bankasında görüldüğü tarih"
+                      : "Seçilen olayın gerçekleşen tarihi"}{" "}
                   - biliniyorsa
                 </span>
                 <input

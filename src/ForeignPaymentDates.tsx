@@ -184,7 +184,10 @@ export function ForeignPaymentDates({
                 <span>
                   {isForeignDirectBasis(r.dueBasis || "")
                     ? "Kararlaştırılan ödeme tarihi"
-                    : "Seçilen olayın gerçekleşen tarihi"}
+                    : foreignMethodOf(actual, condition) === "DA" &&
+                        actual.basis === "PRESENTATION"
+                      ? "Evrakın alıcının bankasında görüldüğü tarih"
+                      : "Seçilen olayın gerçekleşen tarihi"}
                 </span>
                 <input
                   type="date"

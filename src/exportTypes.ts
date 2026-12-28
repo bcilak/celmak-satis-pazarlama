@@ -35,7 +35,7 @@ export type ProductPhoto = {
 export const documentLabels = {
   PROFORMA: "Proforma",
   INVOICE: "Ticari fatura",
-  PACKING: "Packing list",
+  PACKING: "Paketleme listesi",
 } as const;
 export type ExportDocumentType = keyof typeof documentLabels;
 export type BankAccount = {
@@ -164,6 +164,7 @@ export const emptyProfile = (): ExportProfile => ({
   banks: [],
 });
 export type ExportFile = {
+  saleCount?:number;shipmentCount?:number;documentCount?:number;draftCount?:number;issuedCount?:number;invoiceCount?:number;packingCount?:number;saleNumbers?:string|null;quoteNumber?:string|null;
   id: number;
   number: string;
   company: Company;

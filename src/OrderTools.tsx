@@ -256,18 +256,18 @@ type SaleDoc = {
   approvalHistory?:import('./ApprovalHistory').ApprovalHistoryEntry[];
   paymentSummary?:{recorded:boolean;balanceTry:number|null;outstandingTry:number|null;creditTry:number|null};
   sale: {
-    id: number; number: string; status: string; company?:Company;issuerSnapshot?:string|null;sourceQuoteId?:number;sourceQuoteRevision?:number;sourceQuoteNumber?:string;note?: string; foreignPaymentTerms?:string|null; paymentMethod: string; shortfallAmount?: number; shortfallPolicy?: string | null; overpaymentAmount?: number; overpaymentPolicy?: string | null; cardInstallments?: number | null; orderKind?: "MACHINE" | "SPARE_PART";
+    id: number; number: string; status: string; implicitPaymentAmount?:number; company?:Company;issuerSnapshot?:string|null;sourceQuoteId?:number;sourceQuoteRevision?:number;sourceQuoteNumber?:string;note?: string; foreignPaymentTerms?:string|null; paymentMethod: string; shortfallAmount?: number; shortfallPolicy?: string | null; overpaymentAmount?: number; overpaymentPolicy?: string | null; cardInstallments?: number | null; orderKind?: "MACHINE" | "SPARE_PART";
     subtotal: number; vatTotal: number; grandTotal: number; downPayment: number; advanceAmount: number;
     currency: string; exchangeRate: number; createdAt: string; orderDate?: string; approvedAt?: string | null;
     customerId: number; customerCode: string; customerName: string; customerIsTest?: number; customerTaxNumber?: string; customerTaxOffice?: string; customerPhone?: string; customerEmail?: string; customerCity?: string; customerDistrict?: string; customerAddress?: string;
     approvalRequired?:number;advanceAppliedTry?:number;responsibleUserId?:number;isForeign?:number;formName?: string | null; createdBy: string; approvalAssignee?: string;
   };
   items: { trailerConfigJson?:string|null; id: number; productId: number; code: string; name: string; unit: string; model?: string; productGroup?: string; quantity: number; unitPrice: number; vatRate: number; lineTotal: number; shippedQuantity: number; deliveredQuantity?:number; returnedQuantity: number }[];
-  schedule: { id: number; sequenceNo: number; paymentType: string; dueDate: string; foreignLabel?:string;dueBasis?:string;baseDate?:string;termDays?:number;amount: number; paidAmount: number; currency: string; status: string; instrumentId?: number | null; instrumentNumber?: string | null; instrumentStatus?: string | null }[];
+  schedule: { id: number; sequenceNo: number; accountAmount?:number; paymentType: string; dueDate: string; foreignLabel?:string;dueBasis?:string;baseDate?:string;termDays?:number;amount: number; paidAmount: number; currency: string; status: string; instrumentId?: number | null; instrumentNumber?: string | null; instrumentStatus?: string | null }[];
   shipments: { id: number; number: string; status: string; plannedDate: string; actualDate?: string; dispatchNumber?: string; deliveryAddress?: string }[];
   returns: { id: number; number: string; returnDate: string; reason: string; subtotal: number; vatTotal: number; grandTotal: number; currency: string; createdBy: string; items: { quantity: number; lineTotal: number; name: string; code: string; unit: string }[] }[];
   revisionRequests?: RevisionRequest[];
-  amendments?: { id: number; number: string; amendmentDate: string; reason: string; previousTotal: number; newTotal: number; difference: number; currency: string; settlement: string; settlementDueDate?: string | null; createdBy: string; changes: { oldConfig?:string|null;newConfig?:string|null;product: string; oldQuantity: number; newQuantity: number; oldTotal: number; newTotal: number }[]; paymentPlan?: { replaced: { paymentType: string; dueDate: string; amount: number; instrumentNumber?: string | null }[]; plan: PlanRow[] } | null }[];
+  amendments?: { id: number; number: string; amendmentDate: string; reason: string; previousTotal: number; newTotal: number; difference: number; currency: string; settlement: string; settlementDueDate?: string | null; createdBy: string; changes: { oldConfig?:string|null;newConfig?:string|null;product: string; oldQuantity: number; newQuantity: number; oldTotal: number; newTotal: number }[]; paymentPlan?: { accountExcess?:number;orderPaymentTarget?:number; replaced: { paymentType: string; dueDate: string; amount: number; instrumentNumber?: string | null }[]; plan: PlanRow[] } | null }[];
 };
 export type { SaleDoc };
 
@@ -378,9 +378,10 @@ function SalePrintContent({id}:{id:string|undefined}) {
                 {data.paymentSummary?.recorded&&<span>Bakiye yalnızca bu siparişe bağlanan cari hareketlerden hesaplanır. Genel cari ödemeleri ve toplam bakiye cari ekstresinde izlenir.</span>}
                 {s.advanceAmount > 0 && <span>Avanstan mahsup: {money(s.advanceAmount, cur)} · TL bakiyeden {money(s.advanceAppliedTry??s.advanceAmount*s.exchangeRate)} · sipariş kuru {qty(s.exchangeRate)}</span>}
                 {installments.map((row) => (
-                  <span key={row.id}>{row.sequenceNo}. vade tarihi: {row.dueDate?shortDate(row.dueDate):"Date pending"} · {row.foreignLabel||paymentMethodLabels[row.paymentType] || row.paymentType} · {money(row.amount, row.currency)}</span>
+                  <span key={row.id}>{row.sequenceNo}. vade tarihi: {row.dueDate?shortDate(row.dueDate):"Date pending"} · {row.foreignLabel||paymentMethodLabels[row.paymentType] || row.paymentType} · {money(row.amount, row.currency)}{(row.accountAmount||0)>0?` (cari borç/alacak payı: ${money(row.accountAmount!,row.currency)})`:""}</span>
                 ))}
                 {cur !== "TRY" && <span>Döviz: {cur} · Kur {qty(s.exchangeRate)} · TL karşılığı {money(s.grandTotal * s.exchangeRate)}</span>}
+                {(s.overpaymentAmount||0)>0&&<span className="of-note">Ödeme planının {money(s.overpaymentAmount!,cur)} tutarındaki kısmı önceki/diğer cari borçlar içindir; ürün toplamına dahil değildir.</span>}
                 {s.note && <span className="of-note">Not: {s.note}</span>}
                 {data.amendments?.length ? <span className="of-note">Revize edildi: {data.amendments.map((a) => `${a.number} (${shortDate(a.amendmentDate)})`).join(", ")}</span> : null}
               </td>
@@ -712,7 +713,7 @@ export function SaleReturnPanel({ data, canReturn, onDone }: { data: SaleDoc; ca
 /* Onaylı sipariş revizyonu                                            */
 /* ------------------------------------------------------------------ */
 
-type PlanRow = { paymentType: string; dueDate: string; amount: number };
+type PlanRow = { accountAmount?:number; paymentType: string; dueDate: string; amount: number };
 const planTypeLabels: Record<string, string> = { CASH: "Nakit", CREDIT_CARD: "Kredi kartı", BANK_TRANSFER: "Havale / EFT", OPEN_ACCOUNT: "Evraksız alacak", CHECK: "Çek", PROMISSORY_NOTE: "Senet" };
 const settlementLabels: Record<string, string> = {
   CASH: "Nakit",
@@ -749,6 +750,7 @@ export function SaleAmendPanel({ data, canAmend, onDone }: { data: SaleDoc; canA
   const [plan, setStoredPlan] = useState<PlanRow[]>([]);
   const setPlan:typeof setStoredPlan=(value)=>{guard.markDirty();setStoredPlan(value);};
   const [planCount, setPlanCount] = useState(1);
+  const [creditExcess,setCreditExcess]=useState(false);
   const amendments = data.amendments || [];
   const pendingRevision = data.revisionRequests?.some(r=>r.status==="PENDING");
   const replaceable = data.schedule.filter((x) => x.sequenceNo > 0 && ["PLANNED", "INSTRUMENT_CREATED"].includes(x.status) && x.paidAmount < 0.005 && ["CASH", "CREDIT_CARD", "BANK_TRANSFER", "OPEN_ACCOUNT", "CHECK", "PROMISSORY_NOTE"].includes(x.paymentType) && (!x.instrumentId || x.instrumentStatus === "PLANNED"));
@@ -762,7 +764,7 @@ export function SaleAmendPanel({ data, canAmend, onDone }: { data: SaleDoc; canA
       quantity: item.quantity, unitPrice: item.lineTotal / item.quantity, vatRate: s.isForeign?0:item.vatRate,
       shipped: item.shippedQuantity, returned: item.returnedQuantity, original: { quantity: item.quantity, lineTotal: item.lineTotal },
     })));
-    setReason(""); setError(""); setSearch(""); setSettlement("OPEN_ACCOUNT"); setDate(todayIso()); setDueDate(addDays(todayIso(), 30));
+    setCreditExcess(false);setReason(""); setError(""); setSearch(""); setSettlement("OPEN_ACCOUNT"); setDate(todayIso()); setDueDate(addDays(todayIso(), 30));
     setPlanMode(s.foreignPaymentTerms?"REPLAN":"KEEP");if(s.foreignPaymentTerms)setExportPlan(JSON.parse(s.foreignPaymentTerms)); setStoredPlan(replaceable.map((x) => ({ paymentType: x.paymentType, dueDate: x.dueDate, amount: x.amount }))); setPlanCount(Math.max(1, replaceable.length));
     setOpen(true);
     if (!products.length) api<Product[]>("/products").then(setProducts).catch((e) => setError(e.message));
@@ -772,12 +774,13 @@ export function SaleAmendPanel({ data, canAmend, onDone }: { data: SaleDoc; canA
   const newTotal = Number(lines.reduce((sum, l) => sum + lineTotal(l), 0).toFixed(2));
   const difference = Number((newTotal - s.grandTotal).toFixed(2));
   // Sunucudaki hesapla aynı: siparişin plana bağlanmamış ödenmemiş kısmı (bkz. paymentPlanTarget).
-  const fixedPlanned = data.schedule.filter((x) => x.sequenceNo > 0 && !replaceable.includes(x)).reduce((t, x) => t + x.amount, 0);
+  const fixedPlanned = data.schedule.filter((x) => x.sequenceNo > 0 && x.status!=="CANCELLED" && !replaceable.includes(x)).reduce((t, x) => t + x.amount - (x.accountAmount||0), 0);
   const returnedTotal = (data.returns || []).reduce((t, r) => t + r.grandTotal, 0);
-  const planTarget = Number(Math.max(0, ["CASH", "CREDIT_CARD"].includes(s.paymentMethod) ? openTotal + difference : newTotal - s.downPayment - s.advanceAmount - returnedTotal - fixedPlanned).toFixed(2));
+  const planTarget = Number(Math.max(0, ["CASH", "CREDIT_CARD"].includes(s.paymentMethod) ? openTotal + difference : newTotal - s.downPayment - s.advanceAmount - returnedTotal - fixedPlanned - (s.implicitPaymentAmount||0)).toFixed(2));
   const planTotal = Number(plan.reduce((t, x) => t + x.amount, 0).toFixed(2));
   const planMismatch = planMode === "REPLAN" && plan.length > 0 && Math.round(planTotal * 100) !== Math.round(planTarget * 100);
-  const planInvalid = !s.foreignPaymentTerms && planMode === "REPLAN" && (planMismatch || plan.some((x) => x.amount <= 0 || !x.dueDate || x.dueDate < date) || (!plan.length && planTarget > 0.009 && !replaceable.length));
+  const accountExcess=Number(Math.max(0,planTotal-planTarget).toFixed(2));
+  const planInvalid = !s.foreignPaymentTerms && planMode === "REPLAN" && ((planMismatch && !(accountExcess>0&&creditExcess&&!s.isForeign)) || plan.some((x) => x.amount <= 0 || !x.dueDate || x.dueDate < date) || (!plan.length && planTarget > 0.009 && !replaceable.length));
   const distribute = (count: number) => {
     guard.markDirty();
     const types=distributedPaymentTypes(plan,count);
@@ -820,6 +823,7 @@ export function SaleAmendPanel({ data, canAmend, onDone }: { data: SaleDoc; canA
           settlement: planMode === "KEEP" && difference > 0 ? settlement : "OPEN_ACCOUNT",
           settlementDueDate: planMode === "KEEP" && difference > 0 && settlement !== "OPEN_ACCOUNT" ? dueDate : undefined,
           foreignPaymentTerms:s.foreignPaymentTerms?exportPlan:undefined,
+          overpaymentPolicy:!s.isForeign&&accountExcess>0&&creditExcess?"CREDIT_BALANCE":undefined,
           paymentPlan: !s.foreignPaymentTerms&&planMode === "REPLAN" ? plan : undefined,
         }),
       });
@@ -905,7 +909,7 @@ export function SaleAmendPanel({ data, canAmend, onDone }: { data: SaleDoc; canA
                 <div className="target"><small>Siparişin ödenmemiş kısmı · yeni plan toplamı</small><b>{money(planTarget, s.currency)}</b>{Math.abs(planTarget - openTotal - difference) > 0.009 && <span>Önceki plan siparişle uyuşmuyordu; yeni plan güncel tutara göre kurulur.</span>}</div>
               </div>
               {fixedRows.length > 0 && <p className="muted-note">Değişmeyecek: {fixedRows.map((x) => `${planTypeLabels[x.paymentType] || x.paymentType} ${longDate(x.dueDate)} ${money(x.amount - x.paidAmount, x.currency)}${x.instrumentStatus && x.instrumentStatus !== "PLANNED" ? " (evrak teslim alındı)" : x.paidAmount > 0 ? " (kısmen ödendi)" : ""}`).join(" · ")}</p>}
-              {planTarget > 0.009 && (
+              {(planTarget > 0.009 || !s.isForeign) && (
                 <>
                   <div className="replan-tools">
                     <PaymentMethods selected={Array.from(new Set(plan.map(row=>row.paymentType)))} onAdd={type=>setPlan(rows=>addPaymentMethod(rows,type,addDays(date,30),Math.max(0,Number((planTarget-planTotal).toFixed(2)))))} onRemove={type=>setPlan(rows=>removePaymentMethod(rows,type))} disabled={plan.length>=24}/>
@@ -925,6 +929,7 @@ export function SaleAmendPanel({ data, canAmend, onDone }: { data: SaleDoc; canA
                     <button type="button" className="mini-btn" disabled={plan.length>=24} onClick={() => setPlan((cur) => [...cur, { paymentType: cur[cur.length - 1]?.paymentType || "CHECK", dueDate: addDays(cur[cur.length - 1]?.dueDate || date, 30), amount: Math.max(0, Number((planTarget - planTotal).toFixed(2))) }])}><Plus /> Vade ekle</button>
                   </div>
                   <p className={planMismatch ? "danger-text" : "muted-note"}>Plan toplamı {money(planTotal, s.currency)}{planMismatch ? ` · ${money(Math.abs(planTarget - planTotal), s.currency)} ${planTotal < planTarget ? "eksik" : "fazla"}` : " · tutuyor"}{!plan.length ? " · plan boş: tutar açık cariye kalır" : ""}</p>
+                  {!s.isForeign&&accountExcess>0&&<div className="info-note"><b>{money(accountExcess,s.currency)} sipariş tutarını aşıyor.</b><label className="export-check"><input type="checkbox" checked={creditExcess} onChange={e=>{guard.markDirty();setCreditExcess(e.target.checked);}}/>Fazla kısmı bu carinin önceki / diğer borçlarına uygula; borçtan artan tutar cari alacak/avans olarak kalsın.</label><p>Siparişin ürün toplamı değişmez. Planlanan nakit, kart, havale, çek ve senetler tek başına tahsilat değildir. Cari borcu gerçek tahsilat veya evrak teslim alındığında düşer. Onaya gönderirken tutar ve gerekçeyi kontrol edeceksiniz. Çek/senedi fiziksel olarak aldıysanız, onay sonrasında Çek ve Senetler ekranından teslim alma kaydını da yapın; açıklamaya “alındı” yazmak teslim kaydı oluşturmaz.</p></div>}
                   {plan.some((x) => x.dueDate < date) && <small className="danger-text replan-warning">Bazı vadeler revizyon tarihinden ({longDate(date)}) önce; bu satırlara yeni vade tarihi girin.</small>}
                 </>
               )}
@@ -943,6 +948,7 @@ export function SaleAmendPanel({ data, canAmend, onDone }: { data: SaleDoc; canA
           </div>
         </form>
       )}
+      {(s.overpaymentAmount||0)>0&&<p className="info-note">Ödeme planındaki {money(s.overpaymentAmount!,s.currency)} sipariş dışı cari borç/alacak içindir. Tahsil edilmemiş plan bakiye düşürmez; teslim alınmış çek/senet ve tahsilatlar cari hesap hareketlerinden izlenir.</p>}
       {!open && !amendments.length && <p className="info-note pad">Bu sipariş henüz revize edilmedi.{canAmend ? " Bayi kalem veya fiyat değişikliği isterse “Siparişi revize et” ile güncelleyin; kayıtlı onay kuralına göre işlem yapılır." : ""}</p>}
       {amendments.length > 0 && (
         <div className="compact-list amend-history">
@@ -951,6 +957,7 @@ export function SaleAmendPanel({ data, canAmend, onDone }: { data: SaleDoc; canA
               <span>
                 <b>{a.number} · {longDate(a.amendmentDate)} · {a.createdBy}</b>
                 <small>{a.reason}</small>
+                {(a.paymentPlan?.accountExcess||0)>0&&<small>Önceki/diğer cari borçlara ayrılan: {money(a.paymentPlan!.accountExcess!,a.currency)}. Tahsilat/evrak teslimi ayrıca izlenir.</small>}
                 {a.paymentPlan && <small>Ödeme planı: {a.paymentPlan.replaced.length ? a.paymentPlan.replaced.map((x) => `${planTypeLabels[x.paymentType] || x.paymentType} ${money(x.amount, a.currency)}`).join(", ") : "açık cari"} → {a.paymentPlan.plan.length ? a.paymentPlan.plan.map((x) => `${planTypeLabels[x.paymentType] || x.paymentType} ${shortDate(x.dueDate)} ${money(x.amount, a.currency)}`).join(", ") : "açık cari"}</small>}
                 <small>{a.changes.map((c) => c.oldQuantity === 0 ? `+ ${qty(c.newQuantity)} ${c.product}` : c.newQuantity === 0 ? `− ${c.product} çıkarıldı` : c.oldQuantity !== c.newQuantity ? `${c.product}: ${qty(c.oldQuantity)} → ${qty(c.newQuantity)}` : c.oldConfig!==c.newConfig ? `${c.product}: donanım değiştirildi` : `${c.product}: fiyat ${money(c.oldTotal, a.currency)} → ${money(c.newTotal, a.currency)}`).join(" · ")}</small>
                 {a.changes.filter(c=>c.oldConfig!==c.newConfig&&(c.oldConfig||c.newConfig)).map((c,i)=><div key={i}><b>{c.product} · Donanım değişikliği</b><div>Önceki<TrailerDetails raw={c.oldConfig}/>{!c.oldConfig&&<small>Opsiyon profili yok</small>}</div><div>Yeni<TrailerDetails raw={c.newConfig}/>{!c.newConfig&&<small>Opsiyon profili yok</small>}</div></div>)}

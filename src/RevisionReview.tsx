@@ -5,6 +5,7 @@ export type RevisionPreview = {
   previousTotal: number; newTotal: number; difference: number; currency: string; reason: string;
   changes: {oldConfig?:string|null;newConfig?:string|null;product:string;oldQuantity:number;newQuantity:number;oldTotal:number;newTotal:number;oldVatRate?:number;newVatRate?:number}[];
   items: {name:string;quantity:number;unitPrice:number;vatRate:number;lineTotal:number}[];
+  accountExcess?:number;orderPaymentTarget?:number;
   paymentPlan?: {paymentType:string;dueDate:string;amount:number}[];
   settlement: string; settlementDueDate?: string;
 };
@@ -12,6 +13,7 @@ export type RevisionRequest = {id:number;status:string;createdAt:string;requeste
 
 export function RevisionReview({preview:p}:{preview:RevisionPreview}) {
   return <div className="revision-review">
+    {(p.accountExcess||0)>0&&<p className="info-note"><b>Sipariş dışı cari borç/alacak: {money(p.accountExcess!,p.currency)}</b> · Bu kısım önceki/diğer borçlara ayrıldı. Siparişin ürün toplamını artırmaz. Cari etki yalnızca gerçek ödeme/evrak teslimiyle oluşur.</p>}
     <p><b>Revizyon nedeni:</b> {p.reason}</p>
     <div className="revision-totals"><span>Mevcut toplam <b>{money(p.previousTotal,p.currency)}</b></span><span>Önerilen toplam <b>{money(p.newTotal,p.currency)}</b></span><span>Cari farkı <b>{money(p.difference,p.currency)}</b></span></div>
     {p.changes.length>0&&<div className="table-wrap"><table><thead><tr><th>Ürün</th><th>Eski → yeni miktar</th><th>Eski → yeni toplam</th><th>KDV</th></tr></thead><tbody>{p.changes.map((x,i)=><tr key={i}><td>{x.product}{x.oldConfig!==x.newConfig&&(x.oldConfig||x.newConfig)&&<><small>Önceki donanım</small><TrailerDetails raw={x.oldConfig}/><small>Yeni donanım</small><TrailerDetails raw={x.newConfig}/></>}</td><td>{x.oldQuantity} → {x.newQuantity}</td><td>{money(x.oldTotal,p.currency)} → {money(x.newTotal,p.currency)}</td><td>{x.oldVatRate===undefined?"—":`%${x.oldVatRate} → %${x.newVatRate??0}`}</td></tr>)}</tbody></table></div>}

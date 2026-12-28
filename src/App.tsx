@@ -1729,7 +1729,7 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
         if(!c.some(x=>x.id===prepared.customerId))throw new Error('Teklifin alıcısı aktif cari listesinde bulunamadı. Cari durumunu kontrol edin.');
         setSourceOffer(d);setIssuerCompany(prepared.company);setCustomerId(prepared.customerId);setOrderMarket('FOREIGN');setOrderKind(prepared.orderKind);setCurrency(prepared.currency);setExchangeRate(prepared.exchangeRate);setForeignTerms(prepared.foreignPaymentTerms);setStoredLines(prepared.lines);setNote(prepared.note);setOrderDate(prepared.orderDate);setAdvanceAmount(0);setDown(0);setPayment('TERM');setQuoteConversionReason('');
       });
-      if(editId||copyId) return api<{sale:{company?:Company;approvalRequired?:number;foreignPaymentTerms?:string|null;formName?:string|null;customerId:number;status:string;paymentMethod:string;cardInstallments?:number|null;downPayment:number;advanceAmount:number;currency:string;exchangeRate:number;approvalAssigneeId:number;instrumentType:string;orderKind:string;note:string};items:{trailerConfigJson?:string|null;productId:number;code:string;name:string;unit:string;partCategory:string;isCustom?:number;quantity:number;unitPrice:number;vatRate:number;lineTotal:number}[];schedule:{sequenceNo:number;paymentType:string;dueDate:string;amount:number}[]}&{sale:{orderDate?:string;createdAt:string}}>(`/sales/${editId||copyId}/detail`,{signal:controller.signal}).then(d=>{
+      if(editId||copyId) return api<{sale:{company?:Company;approvalRequired?:number;foreignPaymentTerms?:string|null;formName?:string|null;customerId:number;status:string;paymentMethod:string;cardInstallments?:number|null;downPayment:number;advanceAmount:number;currency:string;exchangeRate:number;approvalAssigneeId:number;instrumentType:string;orderKind:string;note:string};items:{trailerConfigJson?:string|null;productId:number;code:string;name:string;unit:string;partCategory:string;isCustom?:number;quantity:number;unitPrice:number;vatRate:number;lineTotal:number}[];schedule:{sequenceNo:number;accountAmount?:number;paymentType:string;dueDate:string;amount:number}[]}&{sale:{orderDate?:string;createdAt:string}}>(`/sales/${editId||copyId}/detail`,{signal:controller.signal}).then(d=>{
         if(controller.signal.aborted)return;
         if(editId&&!["DRAFT","REVISION_REQUESTED"].includes(d.sale.status)) throw new Error("Bu sipariş düzenlenemez.");
         // Katalog dışı ürünler katalog listesinde yoktur; siparişteki bilgiden yeniden kurulur.
@@ -2776,7 +2776,7 @@ function ReceiptsContent({ user, advanceOnly=false }: { user: User; advanceOnly?
       difference: number;
       status: string;
     }[];
-    schedules:{canManage?:boolean;id:number;saleId:number;saleNumber:string;sequenceNo:number;paymentType:string;foreignLabel?:string;dueDate:string;amount:number;paidAmount:number;remainingAmount:number;currency:string;exchangeRate:number;status:string;instrumentId?:number;instrumentNumber?:string;instrumentStatus?:string;issuer?:string;serialNumber?:string;bankName?:string}[];
+    schedules:{canManage?:boolean;id:number;saleId:number;saleNumber:string;sequenceNo:number;accountAmount?:number;paymentType:string;foreignLabel?:string;dueDate:string;amount:number;paidAmount:number;remainingAmount:number;currency:string;exchangeRate:number;status:string;instrumentId?:number;instrumentNumber?:string;instrumentStatus?:string;issuer?:string;serialNumber?:string;bankName?:string}[];
     receipts?: ReceiptRecord[];
     advanceReceipts?: AdvanceReceipt[];
     opening?: OpeningBalance;
@@ -2791,6 +2791,7 @@ function ReceiptsContent({ user, advanceOnly=false }: { user: User; advanceOnly?
   const [receiptMode,setReceiptMode]=useState<"SCHEDULE"|"INSTRUMENT"|"GENERAL">(advanceOnly?"GENERAL":"SCHEDULE");
   const [scheduleId,setScheduleId]=useState(0);
   const [receiptAmount,setReceiptAmount]=useState("");
+  const [confirmExcess,setConfirmExcess]=useState(false);
   const [receiptMethod,setReceiptMethod]=useState("BANK_TRANSFER");
   const [receiptRequestId,setReceiptRequestId]=useState(()=>crypto.randomUUID());
   const [generalCheck,setGeneralCheck]=useState({issuer:"",serialNumber:"",bankName:"",issueDate:istanbulToday(),dueDate:addDaysToToday(30)});
@@ -2812,12 +2813,14 @@ function ReceiptsContent({ user, advanceOnly=false }: { user: User; advanceOnly?
     const controller=new AbortController();load(controller.signal);
     return ()=>controller.abort();
   }, [load]);
-  const chooseSchedule=(id:number)=>{setScheduleId(id);const selected=ledger?.schedules.find(x=>x.id===id);if(selected){if(selected.paymentType==="OPEN_ACCOUNT")setReceiptMethod("BANK_TRANSFER");else if(["CASH","CREDIT_CARD","BANK_TRANSFER"].includes(selected.paymentType))setReceiptMethod(selected.paymentType);setReceiptMode(["CHECK","PROMISSORY_NOTE"].includes(selected.paymentType)?"INSTRUMENT":"SCHEDULE");setCurrency(selected.currency);setRate(selected.currency==="TRY"?1:selected.exchangeRate);setReceiptAmount(String(selected.remainingAmount))}};
+  const chooseSchedule=(id:number)=>{setConfirmExcess(false);setScheduleId(id);const selected=ledger?.schedules.find(x=>x.id===id);if(selected){if(selected.paymentType==="OPEN_ACCOUNT")setReceiptMethod("BANK_TRANSFER");else if(["CASH","CREDIT_CARD","BANK_TRANSFER"].includes(selected.paymentType))setReceiptMethod(selected.paymentType);setReceiptMode(["CHECK","PROMISSORY_NOTE"].includes(selected.paymentType)?"INSTRUMENT":"SCHEDULE");setCurrency(selected.currency);setRate(selected.currency==="TRY"?1:selected.exchangeRate);setReceiptAmount(String(selected.remainingAmount))}};
   const receipt = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if(saving)return;
     const form=e.currentTarget;
     const values = Object.fromEntries(new FormData(form));
+    const selectedForConfirm=ledger?.schedules.find(x=>x.id===scheduleId);
+    if(receiptMode==="SCHEDULE"&&selectedForConfirm&&Number(receiptAmount)>selectedForConfirm.remainingAmount){if(!confirmExcess)return;if(!window.confirm(`${money(Number(receiptAmount)-selectedForConfirm.remainingAmount,currency)} fazla kısmı önceki/diğer cari borçlara uygulayarak tahsilatı kaydetmek istediğinize emin misiniz?`))return;}
     setSaving(true);
     try {
       const selected=ledger?.schedules.find(x=>x.id===scheduleId);
@@ -2826,6 +2829,7 @@ function ReceiptsContent({ user, advanceOnly=false }: { user: User; advanceOnly?
         headers:{"Idempotency-Key":receiptRequestId},
         body: JSON.stringify({
           customerId,
+          overpaymentPolicy:confirmExcess?"CREDIT_BALANCE":undefined,
           paymentScheduleId:receiptMode==="SCHEDULE"?scheduleId:undefined,
           method: receiptMethod,
           receiptDate: values.receiptDate,
@@ -2840,7 +2844,7 @@ function ReceiptsContent({ user, advanceOnly=false }: { user: User; advanceOnly?
       setReceiptRequestId(crypto.randomUUID());
       load();
       form.reset();
-      setScheduleId(0);setReceiptAmount("");
+      setScheduleId(0);setConfirmExcess(false);setReceiptAmount("");
     } catch (err) {
       setMessage((err as Error).message);
     } finally { setSaving(false); }
@@ -2908,7 +2912,7 @@ function ReceiptsContent({ user, advanceOnly=false }: { user: User; advanceOnly?
       <section className="panel ledger-selector">
         <label className="field">
           <span>Müşteri</span>
-          <CustomerPicker customers={customers} value={customerId} onChange={(id) => {ledgerLoadId.current++;setLedger(null);setCustomerId(id);setScheduleId(0);setReceiptAmount("");setReceiptMode(advanceOnly?"GENERAL":"SCHEDULE");}} />
+          <CustomerPicker customers={customers} value={customerId} onChange={(id) => {ledgerLoadId.current++;setLedger(null);setCustomerId(id);setScheduleId(0);setConfirmExcess(false);setReceiptAmount("");setReceiptMode(advanceOnly?"GENERAL":"SCHEDULE");}} />
         </label>
         {ledger && (
           <>
@@ -2920,7 +2924,7 @@ function ReceiptsContent({ user, advanceOnly=false }: { user: User; advanceOnly?
           </>
         )}
       </section>
-      {!advanceOnly&&ledger&&<section className="due-picker panel"><div className="due-picker-head"><div><span className="eyebrow">AÇIK VADELER</span><h2>Hangi ödemeyi tahsil ediyorsunuz?</h2><p>Normal taksit, çek ve senetlerin tamamı burada görünür. Vadesi gelmemiş evrak da erken tahsil edilebilir.</p></div><button className={receiptMode==="GENERAL"?"mini-btn active":"mini-btn"} onClick={()=>{setReceiptMode("GENERAL");setScheduleId(0);setReceiptAmount("")}}>Vadeden bağımsız ödeme</button></div><div className="due-options">{ledger.schedules.map(x=>{const overdue=!!x.dueDate&&x.dueDate<istanbulToday();const instrument=["CHECK","PROMISSORY_NOTE"].includes(x.paymentType);return <button key={x.id} disabled={x.canManage===false} title={x.canManage===false?"Bu siparişin tahsilatını atanmış sorumlusu yapabilir.":undefined} className={`${scheduleId===x.id&&receiptMode!=="GENERAL"?"selected":""} ${overdue?"overdue":""}`} onClick={()=>chooseSchedule(x.id)}><span><b>{x.saleNumber} · {x.foreignLabel||paymentTypeLabel(x.paymentType)}</b><small>{overdue?"Vadesi geçti":x.dueDate>istanbulToday()&&instrument?"Erken tahsil edilebilir":"Vade"} · {x.dueDate?dateOnly(x.dueDate):"Tarih bekleniyor"}</small>{instrument&&<small>{x.instrumentNumber||"Evrak hazırlanıyor"}</small>}</span><strong>{money(x.remainingAmount,x.currency)}<small>{x.paidAmount>0?`${money(x.paidAmount,x.currency)} ödendi`:instrument?"Evrak tutarı":"Kalan taksit"}</small></strong></button>})}{!ledger.schedules.length&&<EmptyInline text="Bu müşterinin açık taksit, çek veya senedi bulunmuyor. Serbest tahsilat kullanabilirsiniz."/>}</div></section>}
+      {!advanceOnly&&ledger&&<section className="due-picker panel"><div className="due-picker-head"><div><span className="eyebrow">AÇIK VADELER</span><h2>Hangi ödemeyi tahsil ediyorsunuz?</h2><p>Normal taksit, çek ve senetlerin tamamı burada görünür. Vadesi gelmemiş evrak da erken tahsil edilebilir.</p></div><button className={receiptMode==="GENERAL"?"mini-btn active":"mini-btn"} onClick={()=>{setReceiptMode("GENERAL");setScheduleId(0);setConfirmExcess(false);setReceiptAmount("")}}>Vadeden bağımsız ödeme</button></div><div className="due-options">{ledger.schedules.map(x=>{const overdue=!!x.dueDate&&x.dueDate<istanbulToday();const instrument=["CHECK","PROMISSORY_NOTE"].includes(x.paymentType);return <button key={x.id} disabled={x.canManage===false} title={x.canManage===false?"Bu siparişin tahsilatını atanmış sorumlusu yapabilir.":undefined} className={`${scheduleId===x.id&&receiptMode!=="GENERAL"?"selected":""} ${overdue?"overdue":""}`} onClick={()=>chooseSchedule(x.id)}><span><b>{x.saleNumber} · {x.foreignLabel||paymentTypeLabel(x.paymentType)}</b><small>{overdue?"Vadesi geçti":x.dueDate>istanbulToday()&&instrument?"Erken tahsil edilebilir":"Vade"} · {x.dueDate?dateOnly(x.dueDate):"Tarih bekleniyor"}</small>{instrument&&<small>{x.instrumentNumber||"Evrak hazırlanıyor"}</small>}{(x.accountAmount||0)>0&&<small>{money(x.accountAmount!,x.currency)} önceki/diğer cari borç payı</small>}</span><strong>{money(x.remainingAmount,x.currency)}<small>{x.paidAmount>0?`${money(x.paidAmount,x.currency)} ödendi`:instrument?"Evrak tutarı":"Kalan taksit"}</small></strong></button>})}{!ledger.schedules.length&&<EmptyInline text="Bu müşterinin açık taksit, çek veya senedi bulunmuyor. Serbest tahsilat kullanabilirsiniz."/>}</div></section>}
       {advanceOnly&&ledger&&<section className="panel advance-panel"><div className="advance-balance"><span>Kullanılabilir avans</span><strong>{money(Math.max(0,-ledger.customer.balance))}</strong><small>Mevcut borçlardan sonra kalan net cari alacak</small></div>{canManageFinance(user)&&<AdvanceBalanceEditor key={`balance-${customerId}`} customerId={customerId} balance={ledger.customer.balance} onSaved={text=>{setMessage(text);load();}}/>}<div className="head-actions">{canCreateOrder(user)&&<><NavLink className="primary-btn" to={`/satislar/yeni?customerId=${customerId}`}>Makine siparişinde kullan</NavLink><NavLink className="mini-btn" to={`/yedek-parcalar/yeni?customerId=${customerId}`}>Parça siparişinde kullan</NavLink></>}<NavLink className="mini-btn" to={`/musteriler/${customerId}`}>Cari detayına dön</NavLink></div>{!canManageFinance(user)&&<p>Avans girişi için muhasebe veya yönetici yetkisi gerekir. Bu ekranda bakiye ve hareketleri inceleyebilirsiniz.</p>}</section>}
       {advanceOnly&&ledger&&<CheckAdvanceHistory key={customerId} customerId={customerId} refresh={advanceRefresh} canViewInstruments={!!user.permissions?.includes("INSTRUMENTS")}/>}
       {advanceOnly&&ledger&&<AdvanceCorrections key={`corr-${customerId}`} customerId={customerId} receipts={ledger.advanceReceipts||[]} opening={ledger.opening||null} canEdit={canManageFinance(user)} onSaved={(text)=>{setMessage(text);load();}}/>}
@@ -3011,12 +3015,13 @@ function ReceiptsContent({ user, advanceOnly=false }: { user: User; advanceOnly?
                   required
                   currency={currency}
                   readOnly={receiptMode==="INSTRUMENT"}
-                  invalid={receiptOverLimit}
+                  invalid={receiptOverLimit&&!confirmExcess}
                   value={Number(receiptAmount)||0}
-                  onChange={value=>setReceiptAmount(value?String(value):"")}
+                  onChange={value=>{setConfirmExcess(false);setReceiptAmount(value?String(value):"");}}
                 />
-                {receiptOverLimit&&<small className="danger-text">Tutar seçilen vadenin kalan tutarını ({money(scheduleRemaining||0,currency)}) aşamaz.</small>}
+                {receiptOverLimit&&!customers.find(c=>c.id===customerId)?.isForeign&&<div className="info-note"><b>{money(Number(receiptAmount)-(scheduleRemaining||0),currency)} vade tutarını aşıyor.</b><label><input type="checkbox" checked={confirmExcess} onChange={e=>setConfirmExcess(e.target.checked)}/>Fazla tutarı carinin önceki / diğer borçlarından düş; artan tutar cari alacak olarak kalsın.</label><small>Seçili vade yalnızca kalan tutarı kadar kapanır. Fazla tutar aynı carinin bakiyesine uygulanır; siparişin satış tutarı değişmez.</small></div>}
               </label>
+              {receiptOverLimit&&Boolean(customers.find(c=>c.id===customerId)?.isForeign)&&<p className="error-box">Yurt dışı vadesinde kalan tutarı aşmadan, ayrı yurt dışı ödeme planını kullanın.</p>}
               {!(receiptMode==="GENERAL"&&receiptMethod==="CHECK")&&<label className="field">
                 <span>Tahsilat tarihi</span>
                 <input
@@ -3034,7 +3039,7 @@ function ReceiptsContent({ user, advanceOnly=false }: { user: User; advanceOnly?
                 <span>{advanceOnly?"Bağlantı yılı / açıklama":"Not"}</span>
                 <input name="note" maxLength={500} placeholder={advanceOnly?"Örn. 2026 yıllık bağlantı avansı":undefined} />
               </label>
-              <button className="primary-btn full" disabled={saving||!receiptAmount||Number(receiptAmount)<=0||receiptOverLimit||(receiptMode!=="GENERAL"&&!scheduleId)||!!instrumentIncomplete}>
+              <button className="primary-btn full" disabled={saving||!receiptAmount||Number(receiptAmount)<=0||(receiptOverLimit&&(!confirmExcess||Boolean(customers.find(c=>c.id===customerId)?.isForeign)))||(receiptMode!=="GENERAL"&&!scheduleId)||!!instrumentIncomplete}>
                 {saving?"Kaydediliyor…":advanceOnly?"Avansı cariye kaydet":receiptMode==="INSTRUMENT"?"Evrakı tahsil et":receiptMode==="SCHEDULE"?"Seçili vadeye tahsilat işle":receiptMethod==="CHECK"?"Çeki portföye al ve cariden düş":"Genel tahsilatı cariye işle"}
               </button>
             </form>

@@ -1,3 +1,4 @@
+import './exportWorkspace.css'
 import {ChangeConfirmation} from "./ChangeConfirmation"
 import { AppErrorBoundary } from "./AppErrorBoundary"
 import { StrictMode } from 'react'
@@ -14,3 +15,5 @@ const router=createBrowserRouter([{path:'*',element:<App/>}])
 createRoot(document.getElementById('root')!).render(
   <StrictMode><AppErrorBoundary><ChangeConfirmation/><RouterProvider router={router}/></AppErrorBoundary></StrictMode>,
 )
+
+import './guidedForms.css'

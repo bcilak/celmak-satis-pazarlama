@@ -21,7 +21,17 @@ import { defaultForeignTerms } from "../src/foreignPayments.ts";
 import { businessToday } from "../src/businessDate.ts";
 type Row = Record<string, unknown>;
 const types = ["PROFORMA", "INVOICE", "PACKING"] as const;
-const fileSQL = `SELECT f.id,f.number,f.company,f.customer_id customerId,c.name customerName,f.currency,f.title,f.owner_id ownerId,f.created_at createdAt,f.quote_id quoteId,f.quote_revision quoteRevision FROM export_files f JOIN customers c ON c.id=f.customer_id WHERE f.company=current_company() AND c.is_foreign=1 AND c.is_test=0`;
+const fileSQL = `SELECT f.id,f.number,f.company,f.customer_id customerId,c.name customerName,f.currency,f.title,f.owner_id ownerId,f.created_at createdAt,f.quote_id quoteId,f.quote_revision quoteRevision,
+ (SELECT COUNT(*) FROM export_file_sales fs WHERE fs.file_id=f.id) saleCount,
+ (SELECT GROUP_CONCAT(s.number,', ') FROM export_file_sales fs JOIN sales s ON s.id=fs.sale_id WHERE fs.file_id=f.id) saleNumbers,
+ (SELECT number FROM quotes q WHERE q.id=f.quote_id) quoteNumber,
+ (SELECT COUNT(*) FROM shipments sh JOIN export_file_sales fs ON fs.sale_id=sh.sale_id WHERE fs.file_id=f.id AND sh.status<>'CANCELLED') shipmentCount,
+ (SELECT COUNT(*) FROM export_documents d WHERE d.file_id=f.id AND d.status<>'CANCELLED') documentCount,
+ (SELECT COUNT(*) FROM export_documents d WHERE d.file_id=f.id AND d.status<>'CANCELLED' AND d.current_revision<>COALESCE(d.issued_revision,0)) draftCount,
+ (SELECT COUNT(*) FROM export_documents d WHERE d.file_id=f.id AND d.status='ISSUED' AND d.current_revision=d.issued_revision) issuedCount,
+ (SELECT COUNT(*) FROM export_documents d WHERE d.file_id=f.id AND d.status<>'CANCELLED' AND d.type='INVOICE') invoiceCount,
+ (SELECT COUNT(*) FROM export_documents d WHERE d.file_id=f.id AND d.status<>'CANCELLED' AND d.type='PACKING') packingCount
+ FROM export_files f JOIN customers c ON c.id=f.customer_id WHERE f.company=current_company() AND c.is_foreign=1 AND c.is_test=0`;
 function visible(req: Request, f: ExportFile) {
   return (
     req.user.responsibilityScope !== "SPARE_PART" ||
@@ -633,6 +643,17 @@ export function registerExportDocuments(app: Express) {
       ...sources(f),
       documents: docs(f.id),
     });
+  });
+  app.patch('/api/export-files/:id',(req,res)=>{
+    const input=z.object({title:z.string().trim().min(1).max(200),expectedTitle:z.string().min(1).max(200)}).strict().safeParse(req.body);
+    if(!input.success)return res.status(400).json({message:'Dosya adı ve önceki adı gereklidir.'});
+    const result=transaction(()=>{
+      const f=fileOf(req,Number(req.params.id));
+      if(!f||!writable(req,f))return {status:403,message:'Bu dosyanın adını değiştirme yetkiniz yok.'};
+      if(f.title!==input.data.expectedTitle)return {status:409,message:'Dosya adı başka bir işlemde değişti. Sayfayı yenileyin.'};
+      if(f.title!==input.data.title){db.prepare('UPDATE export_files SET title=? WHERE id=? AND company=current_company()').run(input.data.title,f.id);audit(req.user.id,'EXPORT_FILE_RENAMED','export_file',f.id,{title:f.title},{title:input.data.title},req.ip,req.correlationId);}
+      return {status:200,message:'Dosya adı güncellendi.'};
+    });res.status(result.status).json({message:result.message});
   });
   const save = (req: Request, res: import("express").Response) => {
     const p = z

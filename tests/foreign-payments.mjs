@@ -41,7 +41,7 @@ try{
  // Revised export plan replaces only unpaid rows; partially paid rows stay intact.
  const terms=foreignTemplate('DA');terms.rows[0].days=30;terms.rows[0].baseDate='2026-12-03';
  await call(`/sales/${sale.id}/amendments`,'POST',{amendmentDate:'2026-12-03',reason:'Export plan revision',foreignPaymentTerms:terms,items:[{saleItemId:doc.items[0].id,productId:machine.id,quantity:1,unitPrice:1200,vatRate:20}]},2,201);
- doc=await detail(sale.id);assert.equal(doc.sale.grandTotal,1200);assert.equal(doc.schedule[0].paidAmount,200);const newRow=doc.schedule.find(r=>r.id!==row.id);assert.equal(newRow.amount,700);assert.equal(newRow.dueDate,'2027-01-02');assert.equal(newRow.dueBasis,'ACCEPTANCE');
+ doc=await detail(sale.id);assert.equal(doc.sale.grandTotal,1200);assert.equal(doc.schedule[0].paidAmount,200);const newRow=doc.schedule.find(r=>r.id!==row.id);assert.equal(newRow.amount,700);assert.equal(newRow.dueDate,'2027-01-02');assert.equal(newRow.dueBasis,'PRESENTATION');
  await call(`/sales/${sale.id}/foreign-payment-dates`,'PUT',{rows:[{id:newRow.id,baseDate:'2026-12-04',expectedBaseDate:'2026-12-03',expectedDueDate:'2027-01-02'}]},2);
  doc=await detail(sale.id);assert.equal(doc.schedule.find(r=>r.id===newRow.id).dueDate,'2027-01-03','Revision row metadata points to correct terms index');
  await call(`/sales/${sale.id}/amendments`,'POST',{amendmentDate:'2026-12-04',reason:'Invalid domestic replan',paymentPlan:[{paymentType:'CHECK',dueDate:'2027-01-01',amount:700}],items:[{saleItemId:doc.items[0].id,productId:machine.id,quantity:1,unitPrice:1200,vatRate:0}]},2,409);

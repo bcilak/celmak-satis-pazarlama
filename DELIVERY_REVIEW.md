@@ -227,3 +227,44 @@ Doğrulama: `tests/documentary-payments.mjs` B/L evrak tarihi ve bankaya ulaşma
 - Yurt dışı firma kataloğu ilk normal uygulama açılışında bir kez hazırlanır; işaret system_settings içinde kalıcıdır. Tekrarlanan açılış arşivlenmiş/yeniden adlandırılmış kayıtları geri açmaz veya geçmişi değiştirmez. Çakışan ülke/test/çoklu isimler otomatik birleştirilmez. Kodlar mevcut yerli cariler yeniden numaralandırılmadan tahsis edilir. Otomatik işlem sistem aktörüyle audit kaydı bırakır.
 - Canlı kalıcı veri için DATA_DIR aynı dizini göstermeli; bu çalışma canlı sunucunun disk/servis ayarını doğrulamamıştır. Yerel veritabanı dağıtıma alınmaz.
 - Üretim koşulunda gerçek yeniden başlatma testi: 32 kayıt otomatik hazır, mükerrer kayıt yok, pasif/yeniden adlandırılmış kayıtlar korunmuş, yurt içi bakiyeler ve muhasebe geçmişi aynı. Yerel 11 iş tablosu işlem öncesi hash ile karşılaştırıldı; değişmedi.
+
+
+### 27 Aralık — anlaşılır ihracat dosyası çalışma alanı
+
+- Dosya listesi kartlara dönüştürüldü: sipariş/belge/taslak sayıları, önerilen sonraki iş ve doğrudan ilgili kayda bağlantılar var. Cari, tarih, aşama, metin/sipariş/teklif araması ve sıralama URL'de korunur. Tarihler Türkiye saatine göre süzülür.
+- “Burada ne yapacağım?” başlangıcı ile proforma, ticari fatura ve paketleme listesinin amacı kısa açıklanır. İş akışı zorunlu doğrusal bir sıra veya gümrük işleminin tamamlandığı iddiası değildir. Resmî e-Fatura/e-İrsaliye gönderimi eklenmemiştir.
+- Dosya içinde kaynak sipariş / sevkiyat / belge kartları, mevcut taslağa devam etme, ek belge hazırlama ve firma/alıcı/ürün eksiklerine bağlantılar bulunur. Salt okunur kullanıcıya çalışmayan sipariş bağlama bağlantısı gösterilmez.
+- Belge ön kontrol listesi eksik bilgiden ilgili düzenleme alanına yönlendirir. Sunucudaki kesinleştirme ve fiziksel/finansal tutarlılık kontrolleri korunur; ön kontrol tüm doğrulamaların yerine geçmez. Kap adedi, gerçek paket grubu ve net/brüt kg açıklamaları sadeleştirildi.
+- Yeni dosyada kaynak seçimi açıklanır, geçersizleşen siparişler sessizce çıkarılmaz; yeniden kontrol istenir. Kaydedilmemiş dosya formundan ayrılma korunur.
+- Dosya adı eski değer kontrolü ve denetim kaydıyla değiştirilebilir; şirket, müşteri, belge numarası, belge içerikleri ve finansal kayıtlar bu işlemle değişmez. Sipariş bağlamada da ortak gerekçe/onay penceresi çalışır.
+- Yeni UI testleri: mevcut proforma taslağını yeniden oluşturmadan açma, siparişsiz dosyada ticari fatura engeli, sevkiyatsız paketleme yönlendirmesi, ön kontrol alan bağlantıları ve şirket koruması. API testi: dosya adı yetkisi, eski değer çakışması, finansal değişmezlik ve liste özet sayıları.
+
+
+### Teklif ve ihracat belgeleri — adımlı hazırlama ekranları
+
+- Teklif hazırlama dört anlaşılır aşamaya ayrıldı: şirket/alıcı, ürün/fiyat, ödeme/teslim, son kontrol. Aranabilir ürün kartları, elle fiyat girişi, canlı özet ve doğrudan ilgili bölüme giden eksik bilgi bağlantıları eklendi. Bilinmeyen miktar boş kalır; önceki teklif sürümü ve kaynaktaki fiyatlar korunur.
+- Proforma, ticari fatura ve paketleme listesinde amaç ve sonraki işlem açıklanır. Geniş ürün tablosu düzenlenebilir kartlara dönüştürüldü. HS/GTİP, birim ağırlık ve seri numaraları; ek taşıma alanları; görünüm ve notlar gerektiğinde açılır. Kapalı bölümlerin değerleri korunur; bağlantıya veya zorunlu alan hatasına gidildiğinde bölüm kendiliğinden açılır.
+- Belge özeti alıcıyı, ürün sayısını ve tamamlanmış tutarı gösterir. Eksik miktar/fiyat sıfır toplam gibi sunulmaz; ödeme tutarları da bu durumda hesaplanmış gibi gösterilmez. Belge kaydı önizlemeye yönlendirir; taslak/kesinleştirme/revizyon farkı ve işlem bağlantısı görünürdür.
+- Paketlemede gerçek kap ve kg bilgileri esas alınır; ürünün paketlere dağıtılan, kalan veya fazla miktarı anlık gösterilir. İlgili paket grubuna bağlantı bulunur. Kap adedindeki min/step uyuşmazlığı giderildi: 1 kap geçerli giriş olur. Ürün/paket içeriği değiştiğinde paketleme teyidi sıfırlanır. Tekrarlanan belge kaydetme tıklamaları aynı anda ikinci istek başlatmaz.
+- Doğrulama: genel npm run verify başarılı; son değişikliklerden sonra lint/build, export-ui ve guided-forms testleri başarılı. Paketleme revizyonunda 1 kap, eksik/fazla dağılım, kapalı teknik değerlerin korunması ve bilinmeyen toplamlar için testler eklendi. Gerçek yerel tarayıcıda teklif ürün/fiyat aktarımı, adım açılması, proforma anlık toplamı ve kapalı zorunlu alana yönlenme doğrulandı; yatay taşma ve konsol hatası görülmedi. Tarayıcı denemesi belge kaydetmeden sonlandırıldı.
+- Canlı veri aktarımı veya yayınlama yapılmadı. Önceki raporlar ve sunucu tarafındaki yetki, şirket, kesinleştirme ve fiziksel miktar kontrolleri korunur.
+
+
+### 28 Aralık — firma yanıtına göre D/A vade başlangıcı
+
+- Yeni D/A şablonu ve gerçek ödeme yöntemi, evrakın alıcının bankasında görüldüğü/ibraz edildiği PRESENTATION tarihini esas alır. Bankaya ulaşma (BANK_RECEIPT), B/L ve kabul (ACCEPTANCE) ayrı olaylar olarak korunur; bu tarihler birbirine kopyalanmaz. D/A seçimine geçerken farklı başlangıca ait eski tarih temizlenir; gün sayısı ve yüzde korunur.
+- D/A için 30/60/90 veya elle girilen gün sayısı gerçek görülme tarihine takvim günü olarak eklenir. Tarih bilinmiyorsa vade beklemede kalır. Firma tarafından belirtilen 3–5 günlük tahsilat farkı otomatik tolerans veya vade ötelemesi değildir; beklenen tahsilat alanında ayrıca izlenebilir.
+- İngilizce yeni D/A açıklaması örneği: 100% Documents against acceptance (D/A), 30 days after sight of documents at the buyer’s bank. Teklif ve ihracat belge üretimi aynı ortak koşul oluşturucusunu kullanır. Ödeme yüzdeleri, vadeler ve kullanıcı açıklaması düzenlenebilir; D/P at sight sıfır gün kuralı ve evrak mukabili bankaya ulaşma kuralı değişmez.
+- Yeni/yenilenen D/A koşullarında yanlış olay seçimi sunucuda da reddedilir. Geçmiş sözleşmelerin kaydedilmiş ödeme planları ve vadeleri otomatik dönüştürülmez. Farklı başlangıçlı eski D/A planları rapor ve sipariş detayında kontrol uyarısı verir; düzeltme mevcut gerekçeli revizyon akışındadır.
+- Testler: 30/60/90 günlük kesin vade, bilinmeyen başlangıç ve sonradan tarih girişi, yanlış olay reddi, yöntem değişiminde tarih temizleme, tutar/yüzde esnekliği, eski vade ve muhasebe kayıtlarının korunması.
+
+
+### 28 Aralık — yurt içi revizyonda sipariş dışı cari ödeme payı
+
+- Yurt içi ödeme planı siparişin kalan tutarını aşıyorsa, fazla kısmın önceki/diğer cari borçlara uygulanması ve borçtan artanın alacak/avans kalması açıkça onaylanabilir. Eksik tutarlı plan ve onaysız fazla plan reddedilir; yurt dışı ödeme kuralları genişletilmez. Nakit, kart, havale, evraksız alacak, çek, senet ve bunların aynı plandaki bileşimleri ortak hesaplamayı kullanır.
+- 6.600.000 TL ürün toplamı + 50.000 TL önceki dönem borcu örneğinde, 6.650.000 TL nominal üç çek korunur. Sipariş dışı pay vade satırında ayrı tutulur; çek fiziksel olarak bölünmez. Sipariş tutarı ve satış raporu artmaz. Yeni plan isteği ve onay tek başına muhasebe hareketi/tahsilat yaratmaz; gerçek ödeme veya evrak teslimi mevcut akıştan kaydedilir.
+- Yeni tahsilatta seçilen vadeyi aşan nakit/kart/havale tutarı ayrıca onaylanabilir. Vade yalnızca kalan payı kadar kapanır; fazla kısım cari bakiyeye uygulanır. İptalde tam tahsilat ters kaydedilir, vade yalnızca kendisine uygulanmış tutar kadar açılır. Kuruşlu/kısmi ödemelerde önce sipariş payı tamamlanır; önceki bir kısmi tahsilat iptal edilse de sonraki dağılım korunur.
+- Sipariş finansal özeti, önceki/diğer borca ayrılan payı siparişe ait ödeme/alacak gibi saymaz. Çek/senet teslimi, banka tahsili ve ters hareketler aynı dağılımla izlenir; banka tahsilinde cari ikinci kez düşmez. Tam ödenmiş nakit/kart siparişinin ödeme yöntemi revizyonda değişse de başlangıçtaki gerçek tahsilat unutulmaz.
+- Fazla pay onay incelemesi, gerekçeli denetim kaydı, revizyon geçmişi, sipariş formu, açık vade ve nakit/kart/havale tahsilat geçmişinde görünür. Mevcut fiziksel evrak/ödenmiş satırlar değiştirilmez. Eski kayıtların payı varsayımla geri dönük dağıtılmaz; yeni sütunların varsayılanları mevcut borç/alacak hareketlerini değiştirmez.
+- Test: tests/domestic-excess-payments.mjs. Gerçek üç çek örneği, onay öncesi/sonrası finansal değişmezlik, fiziksel teslim ve bankada tahsilde tek cari etki, çoklu nakit/kart/havale, onaysız fazlanın reddi, vade üstü tahsilat ve iptali, tam ödenmiş siparişte eski borç planı ve sonraki revizyon, kuruşlu kısmi ödeme/iptal, tekrar migration ve yabancı anahtar kontrolleri. Genel npm run verify başarılı; mevcut şirket/bölge/yetki, rapor, onay, yurt dışı ve evrak testleri de geçti.
+- Canlıya yayınlama veya yerel test verisini canlıya taşıma yapılmadı.

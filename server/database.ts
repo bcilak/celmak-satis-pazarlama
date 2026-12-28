@@ -457,6 +457,9 @@ export function migrate() {
   addColumn('sales', 'advance_amount', 'REAL NOT NULL DEFAULT 0')
   addColumn('sales', 'overpayment_amount', 'REAL NOT NULL DEFAULT 0')
   addColumn('sales', 'overpayment_policy', 'TEXT')
+  addColumn('payment_schedules', 'account_amount', 'REAL NOT NULL DEFAULT 0')
+  addColumn('receipts', 'account_amount', 'REAL NOT NULL DEFAULT 0')
+  addColumn('receipts', 'schedule_amount', 'REAL')
   addColumn('sales', 'shortfall_amount', 'REAL NOT NULL DEFAULT 0')
   addColumn('sales', 'shortfall_policy', 'TEXT')
   addColumn('sales', 'currency', "TEXT NOT NULL DEFAULT 'TRY'")
@@ -768,10 +771,17 @@ function addColumn(table: string, column: string, definition: string) {
 export function renameAdminEmail() {
   transaction(() => {
     const previous=db.prepare("SELECT id FROM users WHERE lower(trim(email))='ayse@celmak.com'").get() as {id:number}|undefined;
-    if(!previous)return;
     const existing=db.prepare("SELECT id FROM users WHERE lower(trim(email))='cigdem@celmak.com'").get() as {id:number}|undefined;
-    if(existing&&existing.id!==previous.id)throw new Error('E-posta değiştirilemedi: cigdem@celmak.com başka bir hesaba ait. Hesaplar birleştirilmedi.');
-    db.prepare("UPDATE users SET email='cigdem@celmak.com' WHERE id=?").run(previous.id);
+    if(previous){
+      if(existing&&existing.id!==previous.id)throw new Error('E-posta değiştirilemedi: cigdem@celmak.com başka bir hesaba ait. Hesaplar birleştirilmedi.');
+      db.prepare("UPDATE users SET email='cigdem@celmak.com' WHERE id=?").run(previous.id);
+    }
+    const account=db.prepare("SELECT id,name FROM users WHERE lower(trim(email))='cigdem@celmak.com'").get() as {id:number;name:string}|undefined;
+    // Correct the former seeded identity once; do not overwrite subsequent intentional profile edits.
+    if(account&&['ayşe arslan','ayse arslan'].includes(account.name.trim().toLocaleLowerCase('tr'))){
+      db.prepare('UPDATE users SET name=? WHERE id=?').run('Çiğdem Çelik',account.id);
+      audit(null,'USER_DISPLAY_NAME_CHANGED','user',account.id,{name:account.name},{name:'Çiğdem Çelik',email:'cigdem@celmak.com',reason:'Hesabın görünen adı kullanıcı talebiyle düzeltildi.'},undefined,'cigdem-display-name-correction');
+    }
   });
 }
 
@@ -779,7 +789,7 @@ export function seed() {
   renameAdminEmail();
   const count = Number((db.prepare('SELECT COUNT(*) AS count FROM users').get() as { count: number }).count)
   if(count===0 && process.env.NODE_ENV==='production' && (!process.env.BOOTSTRAP_PASSWORD || process.env.BOOTSTRAP_PASSWORD.length<12)) throw new Error('İlk üretim kurulumu için en az 12 karakter BOOTSTRAP_PASSWORD tanımlanmalıdır.')
-  db.prepare("INSERT OR IGNORE INTO users (id,name,role,email,active) VALUES (5,'Ayşe Arslan','ADMIN','cigdem@celmak.com',1)").run()
+  db.prepare("INSERT OR IGNORE INTO users (id,name,role,email,active) VALUES (5,'Çiğdem Çelik','ADMIN','cigdem@celmak.com',1)").run()
   db.prepare('INSERT OR IGNORE INTO system_settings (key,value) VALUES (?,?)').run('inventory.source', 'LOCAL')
   db.prepare('INSERT OR IGNORE INTO system_settings (key,value) VALUES (?,?)').run('customer.codeMode', 'AUTO')
   db.prepare('INSERT OR IGNORE INTO system_settings (key,value) VALUES (?,?)').run('edocument.provider', 'NOT_CONFIGURED')

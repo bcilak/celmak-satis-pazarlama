@@ -7,7 +7,7 @@ export const foreignConditions = {
   BL_TERM: "B/L evrak tarihinden vadeli",
   DOCUMENTARY: "Evrak mukabili - bankaya ulaşma tarihinden vadeli",
   DP_SIGHT: "D/P at sight - görüldüğünde ödeme (vadesiz)",
-  DA: "Kabul mukabili - D/A",
+  DA: "D/A - bankada görülme tarihinden vadeli",
   CUSTOM: "Özel ödeme planı",
 } as const;
 export const foreignBases = {
@@ -26,7 +26,7 @@ export const foreignMethods = {
   BL_TERM: "B/L evrak tarihinden vadeli",
   DOCUMENTARY: "Evrak mukabili - bankaya ulaşmasından vadeli",
   DP_SIGHT: "D/P at sight - görüldüğünde ödeme (ek vade yok)",
-  DA: "D/A - başlangıç sözleşmeye göre seçilir",
+  DA: "D/A - evrakın bankada görüldüğü tarihten vadeli",
   OTHER: "Diğer / özel ödeme",
 } as const;
 export type ForeignMethod = keyof typeof foreignMethods;
@@ -73,11 +73,13 @@ export function foreignMethodRule(
 ): { basis: ForeignBasis; days?: number } | null {
   return method === "DP_SIGHT"
     ? { basis: "PRESENTATION", days: 0 }
-    : method === "DOCUMENTARY"
-      ? { basis: "BANK_RECEIPT" }
-      : method === "BL_TERM"
-        ? { basis: "BL" }
-        : null;
+    : method === "DA"
+      ? { basis: "PRESENTATION" }
+      : method === "DOCUMENTARY"
+        ? { basis: "BANK_RECEIPT" }
+        : method === "BL_TERM"
+          ? { basis: "BL" }
+          : null;
 }
 export function foreignRowIssues(
   row: ForeignRow,
@@ -90,9 +92,11 @@ export function foreignRowIssues(
     issues.push(
       method === "DP_SIGHT"
         ? "D/P at sight için görülme/ibraz tarihi esas alınmalı."
-        : method === "DOCUMENTARY"
-          ? "Evrak mukabili için evrakın alıcının bankasına ulaştığı tarih esas alınmalı."
-          : "B/L vadeli ödeme için B/L üzerindeki evrak tarihi esas alınmalı.",
+        : method === "DA"
+          ? "D/A için evrakın alıcının bankasında görüldüğü/ibraz edildiği tarih esas alınmalı; bankaya ulaşma veya kabul tarihi otomatik kullanılmaz."
+          : method === "DOCUMENTARY"
+            ? "Evrak mukabili için evrakın alıcının bankasına ulaştığı tarih esas alınmalı."
+            : "B/L vadeli ödeme için B/L üzerindeki evrak tarihi esas alınmalı.",
     );
   if (method === "DP_SIGHT" && row.days !== 0)
     issues.push(
@@ -122,12 +126,13 @@ export function foreignMethodChange(
     BL_TERM: "Payment",
     DOCUMENTARY: "Documentary collection",
     DP_SIGHT: "Documents against payment (D/P at sight)",
-    DA: "Documents against acceptance",
+    DA: "Documents against acceptance (D/A)",
     OTHER: "Payment",
   };
   const canonical = new Set([
     ...Object.values(defaults),
     "Documents against payment",
+    "Documents against acceptance",
   ]);
   return {
     ...row,
@@ -189,7 +194,7 @@ export function foreignTemplate(condition: ForeignCondition): ForeignTerms {
                     : condition === "DP_SIGHT"
                       ? "PRESENTATION"
                       : condition === "DA"
-                        ? "ACCEPTANCE"
+                        ? "PRESENTATION"
                         : "FIXED",
                 condition === "ADVANCE_100"
                   ? "Advance payment"
@@ -198,7 +203,7 @@ export function foreignTemplate(condition: ForeignCondition): ForeignTerms {
                     : condition === "DP_SIGHT"
                       ? "Documents against payment (D/P at sight)"
                       : condition === "DA"
-                        ? "Documents against acceptance"
+                        ? "Documents against acceptance (D/A)"
                         : "Payment",
               ),
             ],
@@ -263,6 +268,7 @@ export function foreignRowEnglish(
   row: ForeignRow,
   condition: ForeignCondition = "CUSTOM",
 ): string {
+  const method = foreignMethodOf(row, condition);
   const timing =
     row.basis === "BL"
       ? row.days
@@ -274,8 +280,12 @@ export function foreignRowEnglish(
           : ", upon receipt of documents by the buyer’s bank"
         : row.basis === "PRESENTATION"
           ? row.days
-            ? `, ${row.days} days after presentation`
-            : ", payable upon presentation"
+            ? method === "DA"
+              ? `, ${row.days} days after sight of documents at the buyer’s bank`
+              : `, ${row.days} days after presentation`
+            : method === "DA"
+              ? ", upon sight of documents at the buyer’s bank"
+              : ", payable upon presentation"
           : row.basis === "ACCEPTANCE"
             ? row.days
               ? `, ${row.days} days after acceptance`
@@ -297,13 +307,12 @@ export function foreignRowEnglish(
                   : row.baseDate
                     ? `, payable on ${row.baseDate}`
                     : "";
-  const method = foreignMethodOf(row, condition),
-    label =
-      method === "DP_SIGHT" &&
-      foreignRowIssues(row, condition).length === 0 &&
-      !/D\s*\/\s*P.*sight/i.test(row.label)
-        ? `D/P at sight - ${row.label}`
-        : row.label;
+  const label =
+    method === "DP_SIGHT" &&
+    foreignRowIssues(row, condition).length === 0 &&
+    !/D\s*\/\s*P.*sight/i.test(row.label)
+      ? `D/P at sight - ${row.label}`
+      : row.label;
   return `${row.percent}% ${label}${timing}`;
 }
 export function foreignTermsEnglish(terms: ForeignTerms): string {

@@ -1,24 +1,31 @@
+import {useState} from 'react';
+import {useLocation,useParams,useSearchParams} from 'react-router-dom';
+import {businessToday} from './businessDate';
+import {foreignTermsEnglish} from './foreignPayments';
+import {money} from './types';
+import {type QuoteDoc,type QuotePayload,quoteStatuses} from './quoteTypes';
+import {QuoteEditor} from './QuoteEditor';
 import './quotes.css';
 import {QuoteList} from './QuoteList';
 import {QuoteWorkflow} from './QuoteWorkflow';
 import {productImageUrl} from './productImages';
-import {useEffect,useState,useRef,type FormEvent} from 'react';
-import {useLocation,useNavigate,useParams,useSearchParams} from 'react-router-dom';
+
+
 import {BusinessNavLink as NavLink} from './BusinessFilterControls';
 import {api} from './api';
 import {useRemoteResource} from './useRemoteResource';
 import {ListLoadStatus} from './ListLoadStatus';
 import {RecordLink} from './RecordLink';
-import {companies,type Company} from './companies';
-import {businessToday,addBusinessDays} from './businessDate';
-import {ForeignPaymentEditor} from './ForeignPaymentEditor';
-import {defaultForeignTerms,foreignTermsEnglish} from './foreignPayments';
-import {MoneyInput} from './OrderTools';
-import {money,type Customer,type Product} from './types';
-import {type QuoteDoc,type QuotePayload,quoteStatuses} from './quoteTypes';
+import {companies} from './companies';
+
+
+
+
+
+
 import {useNavigationUser} from './navigationUser';
-import {useUnsavedChanges} from './useUnsavedChanges';
-import {UnsavedChangesDialog} from './UnsavedChangesDialog';
+
+
 const date=(s:string)=>s.slice(0,10).split('-').reverse().join('.');
 const total=(p:QuotePayload)=>p.items.reduce((s,r)=>s+(r.quantity||0)*r.unitPrice,0);
 export function QuoteScreen(){
@@ -45,22 +52,4 @@ function QuoteDetail({id,print}:{id:number;print:boolean}){
  <div className="table-wrap"><table><thead><tr>{p.items.some(r=>r.photos?.length)&&<th>Photo</th>}<th>Model / Code</th><th>Description</th><th>Quantity</th><th>Unit price</th>{allQuantified&&<th>Total</th>}</tr></thead><tbody>{p.items.map((r,i)=><tr key={i}>{p.items.some(r=>r.photos?.length)&&<td>{r.photos?.[0]&&<img src={productImageUrl(r.photos[0].url)} alt={r.photos[0].caption||r.description} style={{width:125,height:105,objectFit:"contain"}}/>}</td>}<td><RecordLink kind="product" id={r.productId}>{r.model||r.code}</RecordLink></td><td><RecordLink kind="product" id={r.productId}>{r.description}</RecordLink></td><td>{r.quantity===null?'On request':r.quantity+' '+(r.unit||'')}</td><td>{money(r.unitPrice,p.currency)}</td>{allQuantified&&<td>{money((r.quantity||0)*r.unitPrice,p.currency)}</td>}</tr>)}</tbody></table></div>{allQuantified?<h3>Total: {money(total(p),p.currency)}</h3>:<p>Unit price offer. Quantities and order total will be confirmed upon order.</p>}
  <h3>Terms and conditions</h3><p><b>Payment:</b> {foreignTermsEnglish(p.foreignPaymentTerms)}</p><p><b>Delivery:</b> {p.deliveryType}</p><p><b>Loading place:</b> {p.loadingPlace||'—'}</p><p><b>Delivery / loading time:</b> {p.deliveryTime||'To be confirmed'}</p><p><b>Valid until:</b> {p.validUntil}</p>{p.notes&&<p style={{whiteSpace:'pre-wrap'}}>{p.notes}</p>}<footer><p>{p.preparedBy} · {p.issuer?.legalName}</p></footer></article>
  {!print&&<section className="panel pad"><h2>Teklif işlem geçmişi</h2>{data.events.map(e=><p key={e.id}><NavLink to={`/teklifler/${id}?revision=${e.revision}&company=${q.company}`}>Revizyon {e.revision}</NavLink> · {quoteStatuses[e.status]} · {e.actor} · {date(e.created_at)}{e.note?' · '+e.note:''}</p>)}</section>}</>;
-}
-function QuoteEditor({id}:{id?:number}){
- const user=useNavigationUser(),navigate=useNavigate(),[params]=useSearchParams(),guard=useUnsavedChanges();
- const [company,setCompany]=useState<Company|''>(()=>params.get('company') as Company||''),[customers,setCustomers]=useState<Customer[]>([]),[products,setProducts]=useState<Product[]>([]),[source,setSource]=useState<QuoteDoc|null>(null),[search,setSearch]=useState(''),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[error,setError]=useState('');
- const saving=useRef(false);
- const [requestId]=useState(()=>crypto.randomUUID());
- const [p,setP]=useState<QuotePayload>({customerId:0,orderKind:user?.responsibilityScope==='SPARE_PART'?'SPARE_PART':'MACHINE',currency:'EUR',exchangeRate:0,validUntil:addBusinessDays(businessToday(),30),contact:'',deliveryType:'',loadingPlace:'',deliveryTime:'',notes:'',foreignPaymentTerms:defaultForeignTerms(),items:[]});
- useEffect(()=>{const controller=new AbortController();Promise.all([api<Customer[]>('/customers?market=FOREIGN',{signal:controller.signal}),api<Product[]>('/products',{signal:controller.signal}),id?api<QuoteDoc>(`/quotes/${id}`,{signal:controller.signal}):Promise.resolve(null)]).then(([c,products,doc])=>{if(controller.signal.aborted)return;setCustomers(c);setProducts(products);if(doc){setSource(doc);setP(doc.payload);setCompany(doc.quote.company);}setLoading(false);}).catch(e=>{if(!controller.signal.aborted){setError(e.message);setLoading(false);}});return()=>controller.abort();},[id]);
- const patch=(change:Partial<QuotePayload>)=>{guard.markDirty();setP({...p,...change});};
- async function save(e:FormEvent){e.preventDefault();if(saving.current)return;saving.current=true;setBusy(true);setError('');try{const r=await api<{id:number}>(`/quotes${id?'/'+id+'/revisions':''}?company=${company}`,{method:'POST',headers:{'Idempotency-Key':requestId},body:JSON.stringify({...p,company,expectedRevision:source?.quote.current_revision})});guard.allowLeave();navigate(`/teklifler/${r.id}?company=${company}`);}catch(e){setError((e as Error).message);}finally{saving.current=false;setBusy(false);}}
- if(loading)return <ListLoadStatus loading error={error} onRetry={()=>window.location.reload()}/>;
- const available=products.filter(x=>(p.orderKind==='MACHINE')===(x.partCategory==='MACHINE')&&!p.items.some(r=>r.productId===x.id)&&(x.name+' '+x.code+' '+(x.manufacturerModel||'')).toLocaleLowerCase('tr').includes(search.toLocaleLowerCase('tr')));
- return <form onSubmit={save} onChange={guard.markDirty}><UnsavedChangesDialog guard={guard}/><div className="page-head"><div><h1>{id?'Teklifin yeni revizyonu':'Yeni yurt dışı teklif'}</h1><p>Gönderilmiş sürümler değişmez. Teklif cari borcu, tahsilat veya sevkiyat oluşturmaz.</p></div></div>{error&&<p className="error-box">{error}</p>}
- <section className="panel pad"><div className="form-grid"><label className="field"><span>Teklifi düzenleyen şirket</span><select required disabled={!!id} value={company} onChange={e=>setCompany(e.target.value as Company)}><option value="">Şirket seçin</option>{Object.entries(companies).map(([k,c])=><option key={k} value={k}>{c.name}</option>)}</select></label><label className="field"><span>Yurt dışı alıcı</span><select required disabled={!!id} value={p.customerId||''} onChange={e=>patch({customerId:Number(e.target.value)})}><option value="">Cari seçin</option>{customers.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label><label className="field"><span>İlgili kişi</span><input maxLength={160} value={p.contact} onChange={e=>patch({contact:e.target.value})}/></label><label className="field"><span>Teklif türü</span><select disabled={!!id||p.items.length>0||user?.responsibilityScope==='SPARE_PART'} value={p.orderKind} onChange={e=>patch({orderKind:e.target.value as QuotePayload['orderKind']})}><option value="MACHINE">Ana mamul</option><option value="SPARE_PART">Yedek parça</option></select></label><label className="field"><span>Para birimi</span><select value={p.currency} onChange={e=>patch({currency:e.target.value,exchangeRate:e.target.value==='TRY'?1:p.exchangeRate})}>{['EUR','USD','TRY'].map(c=><option key={c}>{c}</option>)}</select></label><label className="field"><span>Teklifin referans kuru — elle girin</span><input required type="number" min="0.000001" step="0.000001" readOnly={p.currency==='TRY'} value={p.exchangeRate} onChange={e=>patch({exchangeRate:Number(e.target.value)})}/><small>Fiyatlar seçilen döviz cinsinden elle girilir; kur fiyatları değiştirmez.</small></label><label className="field"><span>Geçerlilik tarihi</span><input required type="date" min={businessToday()} value={p.validUntil} onChange={e=>patch({validUntil:e.target.value})}/></label></div></section>
- <section className="panel pad"><h2>Teklif ürünleri</h2><p>Miktarı biliyorsanız girin; siparişte aynen gelir. Yalnızca birim fiyat veriyorsanız miktarı boş bırakın; sipariş hazırlanırken açıkça tamamlanması istenir.</p><label className="field"><span>Model, kod veya ürün adı ara</span><input value={search} onChange={e=>setSearch(e.target.value)}/></label><select aria-label="Teklife ürün ekle" value="" onChange={e=>{const product=products.find(x=>x.id===Number(e.target.value));if(product)patch({items:[...p.items,{productId:product.id,name:product.name,description:product.name,quantity:null,unitPrice:0,code:product.code,model:product.manufacturerModel,unit:product.unit}]});}}><option value="">Ürün ekleyin — {available.length} ürün</option>{available.map(product=><option key={product.id} value={product.id}>{product.manufacturerModel||product.code} · {product.name}</option>)}</select>
- {p.items.map((r,i)=><section className="panel pad" key={r.productId}><b>{r.model||r.code} — {r.name}</b><div className="form-grid"><label className="field"><span>Teklifte görünecek açıklama — İngilizce yazabilirsiniz</span><textarea required maxLength={500} value={r.description} onChange={e=>patch({items:p.items.map((x,n)=>n===i?{...x,description:e.target.value}:x)})}/></label><label className="field"><span>Miktar — fiyat teklifi için boş bırakılabilir</span><input type="number" min="0.001" step="0.001" value={r.quantity??''} onChange={e=>patch({items:p.items.map((x,n)=>n===i?{...x,quantity:e.target.value?Number(e.target.value):null}:x)})}/></label><label className="field"><span>Birim fiyat — {p.currency}, KDV uygulanmaz</span><MoneyInput currency={p.currency} value={r.unitPrice} onChange={v=>patch({items:p.items.map((x,n)=>n===i?{...x,unitPrice:v}:x)})}/></label></div><button type="button" className="mini-btn" onClick={()=>patch({items:p.items.filter((_,n)=>n!==i)})}>Ürünü kaldır</button></section>)}</section>
- <ForeignPaymentEditor showAmounts={p.items.length>0&&p.items.every(r=>r.quantity!==null)} value={p.foreignPaymentTerms} onChange={v=>patch({foreignPaymentTerms:v})} total={total(p)} advance={0} currency={p.currency}/>
- <section className="panel pad"><h2>Teslimat ve teklif notları</h2><div className="form-grid"><label className="field"><span>Teslim şekli — ör. EXW Balıkesir</span><input required maxLength={160} value={p.deliveryType} onChange={e=>patch({deliveryType:e.target.value})}/></label><label className="field"><span>Yükleme yeri</span><input maxLength={160} value={p.loadingPlace} onChange={e=>patch({loadingPlace:e.target.value})}/></label><label className="field"><span>Teslim / yükleme süresi</span><input maxLength={250} value={p.deliveryTime} onChange={e=>patch({deliveryTime:e.target.value})}/></label><label className="field"><span>Çıktıda yer alacak ek notlar</span><textarea maxLength={3000} value={p.notes} onChange={e=>patch({notes:e.target.value})}/></label></div></section><div className="head-actions"><button className="primary-btn" disabled={busy||!company||!p.items.length||p.items.some(r=>r.unitPrice<=0)}>{busy?'Kaydediliyor…':id?'Yeni revizyonu kaydet':'Teklifi kaydet'}</button></div></form>;
 }

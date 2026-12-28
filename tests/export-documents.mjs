@@ -27,6 +27,13 @@ try{
  await call('/export-files','POST',{customerId:buyer.id,currency:'EUR',title:'Wrong company',saleIds:[s1.id],quoteId:null,quoteRevision:null},'CELMAK',409);
  await call('/export-files','POST',{customerId:buyer.id,currency:'EUR',title:'Parts user cannot own export dossier',saleIds:[s2.id],quoteId:null,quoteRevision:null},'CELPA',403,spare);await call(`/export-files/${file.id}`,'GET',undefined,'CELMAK',409);await call(`/export-files/${file.id}`,'GET',undefined,'CELPA',404,spare);
  let f=await call(`/export-files/${file.id}`);assert.equal(f.saleItems.length,2);assert.equal(f.profile.data.confirmed,false);
+ const listSummary=(await call('/export-files')).find(f=>f.id===file.id);assert.equal(listSummary.saleCount,2);assert.equal(listSummary.shipmentCount,0);assert.equal(listSummary.documentCount,0);assert.ok(listSummary.saleNumbers);
+ const renameLedger=JSON.stringify(db.prepare('SELECT * FROM account_transactions ORDER BY id').all());
+ await call(`/export-files/${file.id}`,'PATCH',{title:'Mixed shipment — renamed',expectedTitle:'Mixed shipment'});
+ await call(`/export-files/${file.id}`,'PATCH',{title:'Stale title',expectedTitle:'Mixed shipment'},'CELPA',409);
+ await call(`/export-files/${file.id}`,'PATCH',{title:'Unauthorized title',expectedTitle:'Mixed shipment — renamed'},'CELPA',403,foreign);
+ assert.equal(JSON.stringify(db.prepare('SELECT * FROM account_transactions ORDER BY id').all()),renameLedger);assert.equal((await call(`/export-files/${file.id}`)).file.title,'Mixed shipment — renamed');
+
  const settings=await call('/export-settings');const profile={...settings.profile.data,legalName:'Confirmed CELPA',address:'Confirmed address',confirmed:true,banks:[{id:'eur',currency:'EUR',bank:'Confirmed bank',branch:'Branch',beneficiary:'CELPA',iban:'EXAMPLE-ACCOUNT',swift:'EXAMPLE',confirmed:true}]};const templates=Object.fromEntries(['PROFORMA','INVOICE','PACKING'].map(t=>[t,defaultTemplate(t)]));
  await call('/export-settings','PUT',{expectedVersion:0,profile,templates});await call('/export-settings','PUT',{expectedVersion:0,profile,templates},'CELPA',409);await call('/export-settings','PUT',{expectedVersion:1,profile,templates},'CELPA',403,spare);assert.equal((await call('/export-settings','GET',undefined,'CELMAK')).profile.version,0);
  f=await call(`/export-files/${file.id}`);

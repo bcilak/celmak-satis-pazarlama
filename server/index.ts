@@ -1,3 +1,4 @@
+import {allocateAccountExcess,receiptAllocation} from '../src/paymentAllocation.ts';
 import {quoteOrderChanges} from '../src/quoteOrder.ts';
 import {changeFields} from '../src/changePresentation.ts';
 import {changeContext} from './changeContext.ts';
@@ -1312,7 +1313,7 @@ app.get("/api/customers/:id", (req, res) => {
   const schedules = db
     .prepare(
       `SELECT ps.id,ps.sale_id saleId,s.number saleNumber,ps.sequence_no sequenceNo,ps.payment_type paymentType,
-    ps.due_date dueDate,ps.foreign_label foreignLabel,ps.foreign_percent foreignPercent,ps.foreign_method foreignMethod,ps.foreign_condition foreignCondition,ps.expected_collection_date expectedCollectionDate,ps.collection_note collectionNote,ps.due_basis dueBasis,ps.base_date baseDate,ps.term_days termDays,ps.amount,ps.paid_amount paidAmount,ROUND(MAX(0,ps.amount-ps.paid_amount),2) remainingAmount,s.status saleStatus,ps.currency,ps.exchange_rate exchangeRate,ps.status FROM payment_schedules ps JOIN sales s ON s.id=ps.sale_id WHERE s.customer_id=? AND ${responsibleSaleSql(req.user)} ORDER BY ps.due_date`,
+    ps.due_date dueDate,ps.foreign_label foreignLabel,ps.foreign_percent foreignPercent,ps.foreign_method foreignMethod,ps.foreign_condition foreignCondition,ps.expected_collection_date expectedCollectionDate,ps.collection_note collectionNote,ps.due_basis dueBasis,ps.base_date baseDate,ps.term_days termDays,ps.account_amount accountAmount,ps.amount,ps.paid_amount paidAmount,ROUND(MAX(0,ps.amount-ps.paid_amount),2) remainingAmount,s.status saleStatus,ps.currency,ps.exchange_rate exchangeRate,ps.status FROM payment_schedules ps JOIN sales s ON s.id=ps.sale_id WHERE s.customer_id=? AND ${responsibleSaleSql(req.user)} ORDER BY ps.due_date`,
     )
     .all(id);
   const instruments = db
@@ -1559,15 +1560,15 @@ app.get("/api/customers/:id/ledger", (req, res) => {
       "SELECT id,statement_date statementDate,system_balance systemBalance,declared_balance declaredBalance,difference,status,note,created_at createdAt FROM reconciliations WHERE company=current_company() AND customer_id=? ORDER BY id DESC",
     )
     .all(id);
-  const schedules=db.prepare(`SELECT ps.id,ps.sale_id saleId,s.number saleNumber,ps.sequence_no sequenceNo,ps.payment_type paymentType,ps.due_date dueDate,ps.foreign_label foreignLabel,ps.foreign_percent foreignPercent,ps.foreign_method foreignMethod,ps.foreign_condition foreignCondition,ps.expected_collection_date expectedCollectionDate,ps.collection_note collectionNote,ps.due_basis dueBasis,ps.base_date baseDate,ps.term_days termDays,ps.amount,ps.paid_amount paidAmount,ROUND(ps.amount-ps.paid_amount,2) remainingAmount,ps.currency,ps.exchange_rate exchangeRate,ps.status,
+  const schedules=db.prepare(`SELECT ps.id,ps.sale_id saleId,s.number saleNumber,ps.sequence_no sequenceNo,ps.payment_type paymentType,ps.due_date dueDate,ps.foreign_label foreignLabel,ps.foreign_percent foreignPercent,ps.foreign_method foreignMethod,ps.foreign_condition foreignCondition,ps.expected_collection_date expectedCollectionDate,ps.collection_note collectionNote,ps.due_basis dueBasis,ps.base_date baseDate,ps.term_days termDays,ps.account_amount accountAmount,ps.amount,ps.paid_amount paidAmount,ROUND(ps.amount-ps.paid_amount,2) remainingAmount,ps.currency,ps.exchange_rate exchangeRate,ps.status,
     n.id instrumentId,n.number instrumentNumber,n.status instrumentStatus,n.issuer,n.serial_number serialNumber,n.bank_name bankName
     FROM payment_schedules ps JOIN sales s ON s.id=ps.sale_id LEFT JOIN negotiable_instruments n ON n.payment_schedule_id=ps.id AND n.status<>'CANCELLED'
     WHERE s.customer_id=? AND ${responsibleSaleSql(req.user)} AND s.status IN ('APPROVED','COMPLETED') AND ps.sequence_no>0 AND ps.status NOT IN ('PAID','CANCELLED') ORDER BY ps.due_date,ps.id`).all(id);
   // Düzeltilebilir avans kayıtları: vadeye bağlı olmayan tahsilatlar ve açılış bakiyesi (devir).
-  const advanceReceipts=db.prepare(`SELECT r.id,COALESCE(r.sale_id,(SELECT ps.sale_id FROM payment_schedules ps WHERE ps.id=r.payment_schedule_id)) saleId,r.number,r.method,r.receipt_date receiptDate,r.amount,r.currency,r.exchange_rate exchangeRate,r.try_amount tryAmount,r.reference,r.note,u.name createdBy
+  const advanceReceipts=db.prepare(`SELECT r.id,COALESCE(r.sale_id,(SELECT ps.sale_id FROM payment_schedules ps WHERE ps.id=r.payment_schedule_id)) saleId,r.number,r.method,r.receipt_date receiptDate,r.account_amount accountAmount,r.amount,r.currency,r.exchange_rate exchangeRate,r.try_amount tryAmount,r.reference,r.note,u.name createdBy
     FROM receipts r LEFT JOIN users u ON u.id=r.created_by WHERE r.company=current_company() AND r.customer_id=? AND r.status='COMPLETED' AND r.payment_schedule_id IS NULL ORDER BY r.receipt_date DESC,r.id DESC`).all(id);
   const opening=openingBalanceOf(id);
-  const receipts=db.prepare(`SELECT r.id,COALESCE(r.sale_id,(SELECT ps.sale_id FROM payment_schedules ps WHERE ps.id=r.payment_schedule_id)) saleId,r.number,r.method,r.receipt_date receiptDate,r.amount,r.currency,r.exchange_rate exchangeRate,r.try_amount tryAmount,r.status,r.note,r.reference,r.payment_schedule_id paymentScheduleId,u.name createdBy,u.email createdByEmail FROM receipts r LEFT JOIN users u ON u.id=r.created_by WHERE r.company=current_company() AND r.customer_id=? ORDER BY r.receipt_date DESC,r.id DESC`).all(id);
+  const receipts=db.prepare(`SELECT r.id,COALESCE(r.sale_id,(SELECT ps.sale_id FROM payment_schedules ps WHERE ps.id=r.payment_schedule_id)) saleId,r.number,r.method,r.receipt_date receiptDate,r.account_amount accountAmount,r.amount,r.currency,r.exchange_rate exchangeRate,r.try_amount tryAmount,r.status,r.note,r.reference,r.payment_schedule_id paymentScheduleId,u.name createdBy,u.email createdByEmail FROM receipts r LEFT JOIN users u ON u.id=r.created_by WHERE r.company=current_company() AND r.customer_id=? ORDER BY r.receipt_date DESC,r.id DESC`).all(id);
   res.json({ customer, transactions, reconciliations, schedules:schedules.map(row=>({...row,canManage:canManageLinkedSale(req.user,row.saleId)})),advanceReceipts:advanceReceipts.map(row=>({...row,canEdit:canManageLinkedSale(req.user,row.saleId)})),opening,receipts:receipts.map(row=>({...row,canEdit:canManageLinkedSale(req.user,row.saleId)})) });
 });
 
@@ -1685,6 +1686,7 @@ const receiptSchema = z.object({
   paymentScheduleId: z.number().int().positive().optional(),
   method: z.enum(["CASH", "CREDIT_CARD", "BANK_TRANSFER", "CHECK"]),
   receiptDate: z.string().date(),
+  overpaymentPolicy:z.literal("CREDIT_BALANCE").optional(),
   amount: z.number().positive().multipleOf(0.01),
   currency: z.enum(["TRY", "USD", "EUR"]),
   exchangeRate: z.number().positive(),
@@ -1704,11 +1706,11 @@ app.post("/api/receipts", allow("ADMIN", "ACCOUNTING"), (req, res) => {
   if(input.method==="CHECK") return res.status(400).json({message:"Çek için çek teslim alma ekranını kullanın; çek bilgileri olmadan tahsilat kaydedilemez."});
   if(input.saleId){const linked=db.prepare("SELECT customer_id,status FROM sales WHERE id=?").get(input.saleId) as {customer_id:number;status:string}|undefined;if(!linked||linked.customer_id!==input.customerId||!["APPROVED","COMPLETED"].includes(linked.status))return res.status(400).json({message:"Seçilen sipariş bu cariye ait ve onaylanmış olmalıdır."});}
   const customer = db
-    .prepare("SELECT id,name FROM customers WHERE id=? AND active=1")
+    .prepare("SELECT id,name,is_foreign FROM customers WHERE id=? AND active=1")
     .get(input.customerId);
   if (!customer)
     return res.status(404).json({ message: "Müşteri bulunamadı." });
-  const schedule=input.paymentScheduleId?db.prepare(`SELECT ps.id,ps.sale_id saleId,ps.amount,ps.paid_amount paidAmount,ps.currency,ps.status,ps.payment_type paymentType,s.status saleStatus,s.customer_id customerId FROM payment_schedules ps JOIN sales s ON s.id=ps.sale_id WHERE ps.id=?`).get(input.paymentScheduleId) as {id:number;saleId:number;amount:number;paidAmount:number;currency:string;status:string;paymentType:string;saleStatus:string;customerId:number}|undefined:undefined;
+  const schedule=input.paymentScheduleId?db.prepare(`SELECT ps.id,ps.sale_id saleId,ps.account_amount accountAmount,ps.amount,ps.paid_amount paidAmount,ps.currency,ps.status,ps.payment_type paymentType,s.status saleStatus,s.customer_id customerId FROM payment_schedules ps JOIN sales s ON s.id=ps.sale_id WHERE ps.id=?`).get(input.paymentScheduleId) as {id:number;saleId:number;accountAmount:number;amount:number;paidAmount:number;currency:string;status:string;paymentType:string;saleStatus:string;customerId:number}|undefined:undefined;
   if(input.paymentScheduleId&&!schedule)return res.status(404).json({message:"Seçilen vade bulunamadı."});
   if(schedule&&input.saleId&&input.saleId!==schedule.saleId)return res.status(400).json({message:"Sipariş ve ödeme vadesi birbiriyle uyuşmuyor."});
   if(schedule&&!["APPROVED","COMPLETED"].includes(schedule.saleStatus))return res.status(409).json({message:"Onaylanmamış siparişin vadesi tahsil edilemez."});
@@ -1717,7 +1719,8 @@ app.post("/api/receipts", allow("ADMIN", "ACCOUNTING"), (req, res) => {
   if(schedule&&["PAID","CANCELLED"].includes(schedule.status))return res.status(409).json({message:"Seçilen vade zaten kapalı."});
   if(schedule&&schedule.currency!==input.currency)return res.status(400).json({message:`Bu vade ${schedule.currency} para birimiyle tahsil edilmelidir.`});
   const scheduleRemaining=schedule?Number((schedule.amount-schedule.paidAmount).toFixed(2)):0;
-  if(schedule&&input.amount>scheduleRemaining)return res.status(400).json({message:`Tahsilat kalan vade tutarını aşamaz. Kalan: ${scheduleRemaining} ${schedule.currency}`});
+  if(schedule&&input.amount>scheduleRemaining&&Number(customer.is_foreign))return res.status(400).json({message:"Yurt dışı ödeme planında kalan tutar aşılamaz; ayrı yurt dışı ödeme kurgusunu kullanın."});
+  if(schedule&&input.amount>scheduleRemaining&&input.overpaymentPolicy!=="CREDIT_BALANCE")return res.status(400).json({message:`Tahsilat kalan vade tutarını aşamaz. Kalan: ${scheduleRemaining} ${schedule.currency}`});
   const result = transaction(() => {
     const inserted = db
       .prepare(
@@ -1738,6 +1741,8 @@ app.post("/api/receipts", allow("ADMIN", "ACCOUNTING"), (req, res) => {
         req.user.id,
       );
     const id = Number(inserted.lastInsertRowid);
+    const allocation=schedule?receiptAllocation(input.amount,scheduleRemaining,schedule.amount,schedule.accountAmount,Number(db.prepare("SELECT COALESCE(SUM(account_amount-(amount-COALESCE(schedule_amount,amount))),0) n FROM receipts WHERE payment_schedule_id=? AND status='COMPLETED' AND id<>?").get(schedule.id,id)?.n||0)):{scheduleAmount:input.amount,accountAmount:0};
+    db.prepare("UPDATE receipts SET account_amount=?,schedule_amount=? WHERE id=?").run(allocation.accountAmount,allocation.scheduleAmount,id);
     const number = `THS-${istanbulToday().slice(0,4)}-${String(id).padStart(6, "0")}`;
     db.prepare("UPDATE receipts SET number=? WHERE id=?").run(number, id);
     postLedger({
@@ -1759,18 +1764,18 @@ app.post("/api/receipts", allow("ADMIN", "ACCOUNTING"), (req, res) => {
       sourceId: id,
       actorId: req.user.id,
     });
-    if (input.paymentScheduleId&&schedule){const newPaid=Number((schedule.paidAmount+input.amount).toFixed(2));db.prepare("UPDATE payment_schedules SET paid_amount=?,status=CASE WHEN ?>=amount THEN 'PAID' ELSE 'PLANNED' END WHERE id=?").run(newPaid,newPaid,input.paymentScheduleId)}
+    if (input.paymentScheduleId&&schedule){const newPaid=Number((schedule.paidAmount+allocation.scheduleAmount).toFixed(2));db.prepare("UPDATE payment_schedules SET paid_amount=?,status=CASE WHEN ?>=amount THEN 'PAID' ELSE 'PLANNED' END WHERE id=?").run(newPaid,newPaid,input.paymentScheduleId)}
     audit(
       req.user.id,
       "RECEIPT_CREATED",
       "receipt",
       id,
       null,
-      { number, ...input },
+      { number, ...input, ...allocation },
       req.ip,
       req.correlationId,
     );
-    const response = { id, number, message:"Tahsilat cariye işlendi." };
+    const response = { id, number, message:allocation.accountAmount>0?`Tahsilat kaydedildi; ${allocation.accountAmount.toLocaleString("tr-TR")} ${input.currency} cari borç/alacak bakiyesine uygulandı.`:"Tahsilat cariye işlendi." };
     rememberMutation(req,mutation,response);return response;
   });
   res.status(201).json({ ...result, message: "Tahsilat cariye işlendi." });
@@ -1795,6 +1800,7 @@ app.post(
           amount: number;
           exchange_rate: number;
           payment_schedule_id: number | null;
+          schedule_amount:number|null;
         }
       | undefined;
     if (!receipt)
@@ -1820,7 +1826,7 @@ app.post(
         actorId: req.user.id,
         reversalOfId: original.id,
       });
-      if (receipt.payment_schedule_id){const schedule=db.prepare('SELECT amount,paid_amount paidAmount FROM payment_schedules WHERE id=?').get(receipt.payment_schedule_id) as {amount:number;paidAmount:number};const newPaid=Math.max(0,Number((schedule.paidAmount-receipt.amount).toFixed(2)));db.prepare("UPDATE payment_schedules SET paid_amount=?,status=CASE WHEN ?>=amount THEN 'PAID' ELSE 'PLANNED' END WHERE id=?").run(newPaid,newPaid,receipt.payment_schedule_id)}
+      if (receipt.payment_schedule_id){const schedule=db.prepare('SELECT amount,paid_amount paidAmount FROM payment_schedules WHERE id=?').get(receipt.payment_schedule_id) as {amount:number;paidAmount:number};const newPaid=Math.max(0,Number((schedule.paidAmount-(receipt.schedule_amount??receipt.amount)).toFixed(2)));db.prepare("UPDATE payment_schedules SET paid_amount=?,status=CASE WHEN ?>=amount THEN 'PAID' ELSE 'PLANNED' END WHERE id=?").run(newPaid,newPaid,receipt.payment_schedule_id)}
       audit(
         req.user.id,
         "RECEIPT_REVERSED",
@@ -1852,7 +1858,7 @@ app.put("/api/receipts/:id", allow("ADMIN", "ACCOUNTING"), (req, res) => {
   const input = parsed.data;
   if (input.receiptDate > istanbulToday()) return res.status(400).json({ message: "Tahsilat tarihi bugünden ileri olamaz." });
   const old = db.prepare("SELECT * FROM receipts WHERE company=current_company() AND id=? AND status='COMPLETED'").get(Number(req.params.id)) as
-    { id: number; number: string; customer_id: number; sale_id: number | null; payment_schedule_id: number | null; method: string; receipt_date: string; amount: number; currency: string; exchange_rate: number; try_amount: number } | undefined;
+    { id: number; number: string; customer_id: number; sale_id: number | null; payment_schedule_id: number | null; account_amount:number; method: string; receipt_date: string; amount: number; currency: string; exchange_rate: number; try_amount: number } | undefined;
   if (!old) return res.status(404).json({ message: "Aktif tahsilat bulunamadı." });
   if (old.payment_schedule_id) return res.status(409).json({ message: "Vadeye bağlı tahsilat burada düzeltilemez; Tahsilatlar ekranından iptal edip yeniden girin." });
   if (["CHECK","PROMISSORY_NOTE"].includes(old.method)) return res.status(409).json({ message: "Çekle alınan avans Çek ve Senetler ekranından düzeltilir." });
@@ -1866,7 +1872,7 @@ app.put("/api/receipts/:id", allow("ADMIN", "ACCOUNTING"), (req, res) => {
       .run(old.customer_id, old.sale_id, input.method, input.receiptDate, input.amount, old.currency, input.exchangeRate, tryAmount, input.reference || null, input.note || null, req.user.id);
     const id = Number(inserted.lastInsertRowid);
     const number = `THS-${input.receiptDate.slice(0, 4)}-${String(id).padStart(6, "0")}`;
-    db.prepare("UPDATE receipts SET number=? WHERE id=?").run(number, id);
+    db.prepare("UPDATE receipts SET number=?,account_amount=? WHERE id=?").run(number,old.account_amount===old.amount?input.amount:0,id);
     postLedger({ customerId: old.customer_id, type: input.method === "CASH" ? "CASH_RECEIPT" : input.method === "CREDIT_CARD" ? "CARD_RECEIPT" : "BANK_RECEIPT", date: input.receiptDate, description: `${number} tahsilat (${old.number} düzeltmesi)`, credit: tryAmount, currency: old.currency, foreignAmount: input.amount, rate: input.exchangeRate, sourceType: "RECEIPT", sourceId: id, actorId: req.user.id });
     audit(req.user.id, "RECEIPT_CORRECTED", "receipt", id, { number: old.number, amount: old.amount, receiptDate: old.receipt_date, method: old.method }, { number, ...input }, req.ip, req.correlationId);
     return { id, number };
@@ -2275,13 +2281,14 @@ app.get("/api/sales/:id/detail", (req,res)=>{
     (SELECT COALESCE(SUM(shi.quantity),0) FROM shipment_items shi JOIN shipments sh ON sh.id=shi.shipment_id WHERE shi.sale_item_id=si.id AND sh.status='DELIVERED') deliveredQuantity,
     (SELECT COALESCE(SUM(ri.quantity),0) FROM sale_return_items ri WHERE ri.sale_item_id=si.id) returnedQuantity
     FROM sale_items si JOIN products p ON p.id=si.product_id WHERE si.sale_id=?`).all(id);
-  const schedule=db.prepare(`SELECT ps.id,ps.sequence_no sequenceNo,ps.payment_type paymentType,ps.due_date dueDate,ps.foreign_label foreignLabel,ps.foreign_percent foreignPercent,ps.foreign_method foreignMethod,ps.foreign_condition foreignCondition,ps.expected_collection_date expectedCollectionDate,ps.collection_note collectionNote,ps.due_basis dueBasis,ps.base_date baseDate,ps.term_days termDays,ps.amount,ps.paid_amount paidAmount,ps.currency,ps.status,n.id instrumentId,n.number instrumentNumber,n.status instrumentStatus FROM payment_schedules ps LEFT JOIN negotiable_instruments n ON n.payment_schedule_id=ps.id AND n.status<>'CANCELLED' WHERE ps.sale_id=? AND ps.status<>'CANCELLED' ORDER BY ps.sequence_no`).all(id);
+  const schedule=db.prepare(`SELECT ps.id,ps.sequence_no sequenceNo,ps.payment_type paymentType,ps.due_date dueDate,ps.foreign_label foreignLabel,ps.foreign_percent foreignPercent,ps.foreign_method foreignMethod,ps.foreign_condition foreignCondition,ps.expected_collection_date expectedCollectionDate,ps.collection_note collectionNote,ps.due_basis dueBasis,ps.base_date baseDate,ps.term_days termDays,ps.account_amount accountAmount,ps.amount,ps.paid_amount paidAmount,ps.currency,ps.status,n.id instrumentId,n.number instrumentNumber,n.status instrumentStatus FROM payment_schedules ps LEFT JOIN negotiable_instruments n ON n.payment_schedule_id=ps.id AND n.status<>'CANCELLED' WHERE ps.sale_id=? AND ps.status<>'CANCELLED' ORDER BY ps.sequence_no`).all(id);
   const shipments=db.prepare(`SELECT id,number,status,planned_date plannedDate,actual_date actualDate,dispatch_number dispatchNumber,delivery_address deliveryAddress FROM shipments WHERE sale_id=? ORDER BY id DESC`).all(id);
   const returns=(db.prepare(`SELECT r.id,r.number,r.return_date returnDate,r.reason,r.subtotal,r.vat_total vatTotal,r.grand_total grandTotal,r.currency,u.name createdBy FROM sale_returns r JOIN users u ON u.id=r.created_by WHERE r.sale_id=? ORDER BY r.id DESC`).all(id) as {id:number}[])
     .map(r=>({...r,items:db.prepare(`SELECT ri.quantity,ri.line_total lineTotal,p.name,p.code,p.unit FROM sale_return_items ri JOIN products p ON p.id=ri.product_id WHERE ri.return_id=?`).all(r.id)}));
   const amendments=(db.prepare(`SELECT a.id,a.number,a.amendment_date amendmentDate,a.reason,a.previous_total previousTotal,a.new_total newTotal,a.difference,a.currency,a.settlement,a.settlement_due_date settlementDueDate,a.changes_json changesJson,a.payment_plan_json paymentPlanJson,u.name createdBy FROM sale_amendments a JOIN users u ON u.id=a.created_by WHERE a.sale_id=? ORDER BY a.id DESC`).all(id) as {changesJson:string;paymentPlanJson:string|null}[])
     .map(({changesJson,paymentPlanJson,...rest})=>({...rest,changes:JSON.parse(changesJson),paymentPlan:paymentPlanJson?JSON.parse(paymentPlanJson):null}));
   const revisionRequests=db.prepare(`SELECT r.id,r.status,r.preview_json previewJson,r.created_at createdAt,a.reason decisionReason,u.name requestedBy FROM sale_revision_requests r JOIN users u ON u.id=r.requested_by LEFT JOIN approvals a ON a.revision_request_id=r.id WHERE r.sale_id=? ORDER BY r.id DESC`).all(id).map(({previewJson,...row})=>({...row,preview:JSON.parse(String(previewJson))}));
+  sale.implicitPaymentAmount=Number((Number(db.prepare("SELECT COALESCE(SUM(credit-debit),0) n FROM account_transactions WHERE source_type IN ('CASH_SALE','CARD_SALE') AND source_id=?").get(id)?.n||0)/Number(sale.exchangeRate)).toFixed(2));
   sale.advanceAppliedTry=Number((Number(sale.advanceAmount)*Number(sale.exchangeRate)).toFixed(2));
   const approvalHistory=db.prepare(`SELECT a.id,a.status,a.reason,a.requested_at requestedAt,a.decided_at decidedAt,a.decided_by_name decidedBy,a.decided_by_email decidedByEmail,u.name assignedTo,CASE WHEN a.revision_request_id IS NULL THEN 'Sipariş' ELSE 'Revizyon' END kind FROM approvals a LEFT JOIN users u ON u.id=a.assigned_to WHERE a.entity_type='SALE' AND a.entity_id=? ORDER BY a.id DESC`).all(id);
   const exportFiles=db.prepare('SELECT f.id,f.number,f.title FROM export_files f JOIN export_file_sales fs ON fs.file_id=f.id WHERE fs.sale_id=? AND f.company=current_company() ORDER BY f.id DESC').all(id);
@@ -2308,6 +2315,7 @@ const saleAmendmentSchema = z.object({
   settlementDueDate: z.string().date().optional(),
   // Verilirse kalan (tahsil edilmemiş, evrakı teslim alınmamış) ödeme planı iptal edilip bu planla değiştirilir.
   // Ör. çekle kapanacak kısım senede veya vadeli havaleye çevrilir. Boş liste: kalan tutar açık cariye kalır.
+  overpaymentPolicy: z.literal("CREDIT_BALANCE").optional(),
   paymentPlan: z.array(z.object({
     paymentType: z.enum(["CASH", "CREDIT_CARD", "BANK_TRANSFER", "OPEN_ACCOUNT", "CHECK", "PROMISSORY_NOTE"]),
     dueDate: z.string().date(),
@@ -2321,12 +2329,13 @@ const saleAmendmentSchema = z.object({
  * Peşin / kredi kartı siparişinde tutar onayda tahsil edildiği için yalnızca açık vadeler + fark planlanır.
  */
 function paymentPlanTarget(saleId: number, newTotal: number, replacedIds: number[], fallback: number) {
-  const sale = db.prepare("SELECT payment_method paymentMethod,down_payment downPayment,advance_amount advanceAmount FROM sales WHERE id=?").get(saleId) as { paymentMethod: string; downPayment: number; advanceAmount: number };
+  const sale = db.prepare("SELECT payment_method paymentMethod,down_payment downPayment,advance_amount advanceAmount,exchange_rate exchangeRate FROM sales WHERE id=?").get(saleId) as { paymentMethod: string; downPayment: number; advanceAmount: number; exchangeRate:number };
   if (["CASH", "CREDIT_CARD"].includes(sale.paymentMethod)) return Number(Math.max(0, fallback).toFixed(2));
   const returned = (db.prepare("SELECT COALESCE(SUM(grand_total),0) n FROM sale_returns WHERE sale_id=?").get(saleId) as { n: number }).n;
-  const rows = db.prepare("SELECT id,amount FROM payment_schedules WHERE sale_id=? AND sequence_no>0 AND status<>'CANCELLED'").all(saleId) as { id: number; amount: number }[];
-  const fixed = rows.filter((x) => !replacedIds.includes(x.id)).reduce((t, x) => t + x.amount, 0);
-  return Number(Math.max(0, newTotal - sale.downPayment - sale.advanceAmount - returned - fixed).toFixed(2));
+  const rows = db.prepare("SELECT id,amount,account_amount accountAmount FROM payment_schedules WHERE sale_id=? AND sequence_no>0 AND status<>'CANCELLED'").all(saleId) as { id: number; amount: number; accountAmount:number }[];
+  const fixed = rows.filter((x) => !replacedIds.includes(x.id)).reduce((t, x) => t + x.amount - x.accountAmount, 0);
+  const implicitPaid=Number(db.prepare("SELECT COALESCE(SUM(credit-debit),0) n FROM account_transactions WHERE source_type IN ('CASH_SALE','CARD_SALE') AND source_id=?").get(saleId)?.n||0)/sale.exchangeRate;
+  return Number(Math.max(0, newTotal - sale.downPayment - sale.advanceAmount - returned - fixed - implicitPaid).toFixed(2));
 }
 
 /** Revizyonda yeniden planlanabilecek vadeler: ödenmemiş, evrakı henüz teslim alınmamış satırlar. */
@@ -2404,15 +2413,17 @@ function applySaleRevision(saleId: number, input: z.infer<typeof saleAmendmentSc
       if(input.foreignPaymentTerms)input.foreignPaymentTerms.remainingOnly=true;
       const exportRevisionRows=input.foreignPaymentTerms?validateForeignPlan(input.foreignPaymentTerms,planTarget,0):null;
       if(exportRevisionRows)revisionPlan=exportRevisionRows.filter(r=>r.amount>0).map(r=>({paymentType:'BANK_TRANSFER',dueDate:r.dueDate,amount:r.amount}));
+      const planTotal=Number((revisionPlan||[]).reduce((t,row)=>t+row.amount,0).toFixed(2));
+      const accountExcess=replan?Number(Math.max(0,planTotal-planTarget).toFixed(2)):0;
       if (replan) {
         const plan = revisionPlan!;
         const planTotal = Number(plan.reduce((t, x) => t + x.amount, 0).toFixed(2));
-        if (plan.length && Math.round(planTotal * 100) !== Math.round(planTarget * 100)) throw new Error(`Yeni ödeme planının toplamı ${planTarget.toLocaleString("tr-TR", { minimumFractionDigits: 2 })} ${sale.currency} olmalıdır (şu an ${planTotal.toLocaleString("tr-TR", { minimumFractionDigits: 2 })}).`);
+        if (plan.length && (Math.round(planTotal * 100) < Math.round(planTarget * 100) || (accountExcess>0 && (foreignOrder||input.overpaymentPolicy!=="CREDIT_BALANCE")))) throw new Error(`Yeni ödeme planının toplamı ${planTarget.toLocaleString("tr-TR", { minimumFractionDigits: 2 })} ${sale.currency} olmalıdır (şu an ${planTotal.toLocaleString("tr-TR", { minimumFractionDigits: 2 })}).`);
         if (!replaced.length && !plan.length && difference <= 0.009) throw new Error("Değiştirilecek açık ödeme planı yok.");
         for (const row of plan) if (!exportRevisionRows && row.dueDate < input.amendmentDate) throw new Error("Yeni vadeler revizyon tarihinden önce olamaz.");
       }
 
-      const preview = { previousTotal: sale.grandTotal, newTotal: totals.grandTotal, difference, currency: sale.currency, reason: input.reason, changes, paymentPlan: revisionPlan, settlement: input.settlement, settlementDueDate: input.settlementDueDate,
+      const preview = { previousTotal: sale.grandTotal, newTotal: totals.grandTotal, difference, currency: sale.currency, reason: input.reason, changes, paymentPlan: revisionPlan?allocateAccountExcess(revisionPlan,planTarget):undefined, accountExcess, orderPaymentTarget:planTarget, overpaymentPolicy:accountExcess>0?input.overpaymentPolicy:null, settlement: input.settlement, settlementDueDate: input.settlementDueDate,
         items: priced.map(x=>({name:x.productName,quantity:x.quantity,unitPrice:x.lineTotal/x.quantity,vatRate:x.vatRate,lineTotal:x.lineTotal})) };
       if (!apply) return { ...preview, number: "", replanned: replan };
       // Kalemleri uygula
@@ -2449,12 +2460,13 @@ function applySaleRevision(saleId: number, input: z.infer<typeof saleAmendmentSc
           }
         }
         let sequence = ((db.prepare("SELECT COALESCE(MAX(sequence_no),0) n FROM payment_schedules WHERE sale_id=?").get(saleId) as { n: number }).n);
-        for (const row of revisionPlan!) {
+        for (const [planIndex,row] of allocateAccountExcess(revisionPlan!,planTarget).entries()) {
           sequence += 1;
           const inserted = db.prepare("INSERT INTO payment_schedules (sale_id,sequence_no,payment_type,due_date,amount,currency,exchange_rate) VALUES (?,?,?,?,?,?,?)")
             .run(saleId, sequence, row.paymentType, row.dueDate, row.amount, sale.currency, sale.exchangeRate);
+          db.prepare("UPDATE payment_schedules SET account_amount=? WHERE id=?").run(row.accountAmount,Number(inserted.lastInsertRowid));
           if(exportRevisionRows){
-            const planIndex=revisionPlan!.indexOf(row),foreign=exportRevisionRows.filter(r=>r.amount>0)[planIndex],foreignIndex=exportRevisionRows.indexOf(foreign);
+            const foreign=exportRevisionRows.filter(r=>r.amount>0)[planIndex],foreignIndex=exportRevisionRows.indexOf(foreign);
             db.prepare('UPDATE payment_schedules SET foreign_label=?,due_basis=?,base_date=?,term_days=?,foreign_row=?,foreign_condition=?,foreign_percent=?,foreign_method=? WHERE id=?').run(foreign.label,foreign.basis,foreign.baseDate,foreign.days,foreignIndex,input.foreignPaymentTerms!.condition,foreign.percent,foreignMethodOf(foreign,input.foreignPaymentTerms!.condition),Number(inserted.lastInsertRowid));
           }
           if (["CHECK", "PROMISSORY_NOTE"].includes(row.paymentType)) {
@@ -2472,7 +2484,9 @@ function applySaleRevision(saleId: number, input: z.infer<typeof saleAmendmentSc
           const method = types.size > 1 || types.has("CASH") || types.has("CREDIT_CARD") ? "SPLIT" : instrumentRows.length ? (current.downPayment > 0 ? "MIXED" : "CHECK") : "TERM";
           db.prepare("UPDATE sales SET payment_method=?,instrument_type=?,instrument_count=? WHERE id=?").run(method, instrumentRows.length ? instrumentRows[instrumentRows.length - 1].paymentType : null, instrumentRows.length, saleId);
         }
-        db.prepare("UPDATE sale_amendments SET payment_plan_json=? WHERE id=?").run(JSON.stringify({ replaced: replaced.map(({ paymentType, dueDate, amount, instrumentNumber }) => ({ paymentType, dueDate, amount, instrumentNumber })), plan: revisionPlan }), amendmentId);
+        db.prepare("UPDATE sale_amendments SET payment_plan_json=? WHERE id=?").run(JSON.stringify({ replaced: replaced.map(({ paymentType, dueDate, amount, instrumentNumber }) => ({ paymentType, dueDate, amount, instrumentNumber })), plan: allocateAccountExcess(revisionPlan!,planTarget), accountExcess,orderPaymentTarget:planTarget,overpaymentPolicy:accountExcess>0?"CREDIT_BALANCE":null }), amendmentId);
+        const totalExcess=Number(db.prepare("SELECT COALESCE(SUM(account_amount),0) n FROM payment_schedules WHERE sale_id=? AND status<>'CANCELLED'").get(saleId)?.n||0);
+        db.prepare("UPDATE sales SET overpayment_amount=?,overpayment_policy=? WHERE id=?").run(totalExcess,totalExcess>0?"CREDIT_BALANCE":null,saleId);
       }
       // Artış için ödeme planı: vadeli havale satırı ya da planlı çek/senet.
       if (!replan && difference > 0.009 && input.settlement !== "OPEN_ACCOUNT") {
@@ -2489,7 +2503,7 @@ function applySaleRevision(saleId: number, input: z.infer<typeof saleAmendmentSc
       if(input.foreignPaymentTerms)db.prepare('UPDATE sales SET foreign_payment_terms=? WHERE id=?').run(JSON.stringify(input.foreignPaymentTerms),saleId);
       if (sale.createdBy !== req.user.id)
         notifyUser(sale.createdBy, "Sipariş revize edildi", `${sale.number} · ${saleCustomerName(saleId)}: ${input.reason} (${req.user.name})`, `/satislar/${saleId}`);
-      audit(req.user.id, "SALE_AMENDED", "sale", saleId, { grandTotal: sale.grandTotal, items: existing }, { number, ...input, grandTotal: totals.grandTotal, difference, changes }, req.ip, req.correlationId);
+      audit(req.user.id, "SALE_AMENDED", "sale", saleId, { grandTotal: sale.grandTotal, items: existing }, { number, ...input, accountExcess,orderPaymentTarget:planTarget,grandTotal: totals.grandTotal, difference, changes }, req.ip, req.correlationId);
       return { ...preview, number, replanned: replan };
 }
 app.post("/api/sales/:id/amendments", allow("ADMIN"), (req, res) => {
@@ -2888,6 +2902,11 @@ const saveSale = (req: Request, res: Response) => {
           );
         }
       }
+      if(!exportTerms&&overpaymentAmount>0){
+        const plans=db.prepare("SELECT id,amount FROM payment_schedules WHERE sale_id=? AND sequence_no>0 ORDER BY sequence_no,id").all(saleId) as {id:number;amount:number}[];
+        const accountPlanned=Math.min(overpaymentAmount,plans.reduce((sum,r)=>sum+r.amount,0));
+        for(const row of allocateAccountExcess(plans,plans.reduce((sum,r)=>sum+r.amount,0)-accountPlanned))db.prepare("UPDATE payment_schedules SET account_amount=? WHERE id=?").run(row.accountAmount,row.id);
+      }
       audit(
         req.user.id,
         previous ? "SALE_UPDATED" : "SALE_CREATED",
@@ -2964,7 +2983,7 @@ app.get('/api/reports/foreign-payments',(req,res)=>{
  const condition=String(req.query.condition||'ALL'),state=String(req.query.state||'ALL');
  if(!['ALL',...conditions].includes(condition)||!['ALL','WAITING_DATE','UPCOMING','OVERDUE','PAID','PARTIAL'].includes(state))return res.status(400).json({message:'Ödeme filtresi geçersiz.'});
  const today=istanbulToday();
- const rows=db.prepare(`SELECT ps.id,s.id saleId,s.number saleNumber,c.id customerId,c.name customerName,s.foreign_payment_terms terms,ps.foreign_condition rowCondition,ps.foreign_row planRow,ps.foreign_percent percent,ps.foreign_method rowMethod,ps.expected_collection_date expectedCollectionDate,ps.collection_note collectionNote,ps.foreign_label label,ps.due_date dueDate,ps.base_date baseDate,ps.due_basis basis,ps.term_days days,ps.amount,ps.paid_amount paidAmount,ROUND(MAX(0,ps.amount-ps.paid_amount),2) remaining,ps.currency FROM payment_schedules ps JOIN sales s ON s.id=ps.sale_id JOIN customers c ON c.id=s.customer_id WHERE s.foreign_payment_terms IS NOT NULL AND ${customerScope(req)} AND ${orderScope(req)} AND s.status IN ('APPROVED','COMPLETED') AND ps.status<>'CANCELLED' ORDER BY ps.due_date='',ps.due_date,s.id,ps.sequence_no`).all() as {terms:string;rowCondition:string;planRow:number;percent:number|null;rowMethod:string;label:string;basis:import('../src/foreignPayments.ts').ForeignBasis;days:number;baseDate:string;dueDate:string;remaining:number;paidAmount:number}[];
+ const rows=db.prepare(`SELECT ps.id,s.id saleId,s.number saleNumber,c.id customerId,c.name customerName,s.foreign_payment_terms terms,ps.foreign_condition rowCondition,ps.foreign_row planRow,ps.foreign_percent percent,ps.foreign_method rowMethod,ps.expected_collection_date expectedCollectionDate,ps.collection_note collectionNote,ps.foreign_label label,ps.due_date dueDate,ps.base_date baseDate,ps.due_basis basis,ps.term_days days,ps.account_amount accountAmount,ps.amount,ps.paid_amount paidAmount,ROUND(MAX(0,ps.amount-ps.paid_amount),2) remaining,ps.currency FROM payment_schedules ps JOIN sales s ON s.id=ps.sale_id JOIN customers c ON c.id=s.customer_id WHERE s.foreign_payment_terms IS NOT NULL AND ${customerScope(req)} AND ${orderScope(req)} AND s.status IN ('APPROVED','COMPLETED') AND ps.status<>'CANCELLED' ORDER BY ps.due_date='',ps.due_date,s.id,ps.sequence_no`).all() as {terms:string;rowCondition:string;planRow:number;percent:number|null;rowMethod:string;label:string;basis:import('../src/foreignPayments.ts').ForeignBasis;days:number;baseDate:string;dueDate:string;remaining:number;paidAmount:number}[];
  const result=rows.map(({terms,...r})=>{const t=JSON.parse(terms),condition=r.rowCondition||t.condition,row={percent:r.percent??100,label:r.label,basis:r.basis,days:r.days,baseDate:r.baseDate,...(r.rowMethod?{method:r.rowMethod as import('../src/foreignPayments.ts').ForeignMethod}:{})};return {...r,condition,method:foreignMethodOf(row,condition),ruleWarning:foreignRowIssues(row,condition).join(' '),english:r.percent===null?r.label:foreignRowEnglish(row,condition),state:r.remaining<=0.009?'PAID':r.paidAmount>0?'PARTIAL':!r.dueDate?'WAITING_DATE':r.dueDate<today?'OVERDUE':'UPCOMING',overdue:!!r.dueDate&&r.dueDate<today&&r.remaining>0.009};}).filter(r=>(method==='ALL'||r.method===method)&&(condition==='ALL'||r.condition===condition)&&(state==='ALL'||(state==='OVERDUE'?r.overdue:state==='WAITING_DATE'?!r.dueDate&&r.remaining>0.009:state==='UPCOMING'?!!r.dueDate&&r.dueDate>=today&&r.remaining>0.009:r.state===state)));
  res.json({today,rows:result});
 });
@@ -3020,7 +3039,7 @@ function postApprovedSale(req: Request, saleId: number, requestedBy: number) {
         const extra=db.prepare("INSERT INTO receipts (company,customer_id,sale_id,method,receipt_date,amount,currency,exchange_rate,try_amount,note,created_by) VALUES (current_company(),?,?,'CASH',?,?,?,?,?,?,?)").run(sale.customer_id,saleId,sale.order_date,surplusDown,sale.currency,sale.exchange_rate,Number((surplusDown*sale.exchange_rate).toFixed(2)),`${sale.number} fazla peşinat — cari alacak/avans`,req.user.id);
         const receiptId=Number(extra.lastInsertRowid);
         const receiptNumber=`THS-${sale.order_date.slice(0,4)}-${String(receiptId).padStart(6,"0")}`;
-        db.prepare("UPDATE receipts SET number=? WHERE id=?").run(receiptNumber,receiptId);
+        db.prepare("UPDATE receipts SET number=?,account_amount=amount,schedule_amount=0 WHERE id=?").run(receiptNumber,receiptId);
         postLedger({customerId:sale.customer_id,type:"CASH_RECEIPT",date:sale.order_date,description:`${sale.number} fazla ödeme — cari alacak/avans (${receiptNumber})`,credit:Number((surplusDown*sale.exchange_rate).toFixed(2)),currency:sale.currency,foreignAmount:surplusDown,rate:sale.exchange_rate,sourceType:"RECEIPT",sourceId:receiptId,actorId:req.user.id});
         audit(req.user.id,"SALE_OVERPAYMENT_CREDITED","sale",saleId,null,{receiptId,amount:surplusDown,currency:sale.currency},req.ip,req.correlationId);
       }
