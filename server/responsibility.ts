@@ -6,7 +6,7 @@ export type ResponsibilityScope='ALL'|'FOREIGN'|'SPARE_PART';
 type ScopedUser={marketAccess?:MarketAccess;id:number;responsibilityScope?:ResponsibilityScope};
 export const isResponsible=(user:ScopedUser)=>!!user.responsibilityScope&&user.responsibilityScope!=='ALL';
 export function responsibleCustomerSql(user:ScopedUser={id:0},alias='c'){
- if(marketAccessOf(user)==='DOMESTIC')return `${alias}.is_foreign=0`;
+ if(marketAccessOf(user)==='DOMESTIC')return `${alias}.is_foreign=0`+(user.responsibilityScope==='SPARE_PART'?` AND (NOT EXISTS(SELECT 1 FROM customer_tags rt WHERE rt.customer_id=${alias}.id AND rt.tag='SUPPLIER') OR EXISTS(SELECT 1 FROM customer_tags rt WHERE rt.customer_id=${alias}.id AND rt.tag IN ('CUSTOMER','DEALER')))`:'');
  if(marketAccessOf(user)==='FOREIGN'&&user.responsibilityScope!=='FOREIGN')return `${alias}.is_foreign=1`;
  if(user.responsibilityScope==='FOREIGN')return `${alias}.is_foreign=1 AND (NOT EXISTS(SELECT 1 FROM customer_tags rt WHERE rt.customer_id=${alias}.id AND rt.tag='SUPPLIER') OR EXISTS(SELECT 1 FROM customer_tags rt WHERE rt.customer_id=${alias}.id AND rt.tag IN ('CUSTOMER','DEALER')))`;
  if(user.responsibilityScope==='SPARE_PART')return `(NOT EXISTS(SELECT 1 FROM customer_tags rt WHERE rt.customer_id=${alias}.id AND rt.tag='SUPPLIER') OR EXISTS(SELECT 1 FROM customer_tags rt WHERE rt.customer_id=${alias}.id AND rt.tag IN ('CUSTOMER','DEALER')))`;

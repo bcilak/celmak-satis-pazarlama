@@ -330,3 +330,11 @@ Doğrulama: `tests/documentary-payments.mjs` B/L evrak tarihi ve bankaya ulaşma
 - Teknik kart dizini yurt dışı kapsamına yönlenir; yurt içi kapsamda teknik düzenleme ve kısayollar gösterilmez. Menü adı Yurt dışı ürün kartları / HS-kg olarak ayrıldı. Yurt içi hesapların technical/photo düzenleme API erişimi engellenir. Ortak ürün kataloğu, ürünün temel detayları, sipariş ve bayi/model raporu bağlantıları korunur.
 - Yurt dışından ürün detayına geçişte bölge parametresi korunur; teklif/ihracat belgelerinin ürün bağlantıları doğru yurt dışı teknik karta açılır. Eski /urunler bağlantısı doğru kapsamla açılabilir.
 - Yeni 12 sayfalık rehber: ön hazırlık, fotoğraflı teklif, müşteri dönüşü/revizyon, gerekçe alanına yönlenme, teklifsiz proforma, otomatik/manuel bilgiler, mevcut sipariş ekleme, commercial invoice, kısmi sevkiyat, packing list, süreç takibi ve PDF/sürüm kullanımı. Kap ve kg örnekleri ile ilk adımdan teslim takibine kadar uygulamalı örnek içerir.
+
+### Büşra hesabı — yurt içi yedek parça sorumluluğu
+- busra@celmak.com için SALES / DOMESTIC / SPARE_PART politikası eklendi. Mevcut hesap ve parola korunur; kapsam değiştiğinde eski oturumları kapatılır. Geçiş gerekçeli sistem denetim kaydı oluşturur ve tekrar başlangıçta yeni kayıt üretmez.
+- Ana mamul siparişleri/model raporu, yurt dışı cariler/siparişler/teklif-ihracat belgeleri, yalnızca tedarikçi olan cariler ve yönetici/onay ekranlarına erişim engellenir. Yurt içi yedek parça siparişleri, ilgili raporlar, sorumlu olduğu siparişin tahsilat ve sevkiyatı mevcut profil kurallarıyla kullanılabilir.
+- Cari hesap ortak kalır; bakiye ve ekstre, yedek parça için ayrı bir finansal hesap gibi bölünmez. Yetki dışındaki sipariş detayları açılmaz. Diğer hesaplar, özellikle Çiğdem yönetici hesabı, değiştirilmez.
+- İzole regresyon: hesabın politika geçişi, parola/diğer yöneticilerin değişmezliği, oturum kapatma ve migration idempotansı, yerel parça satışı/tahsilatı/sevkiyatı, ana mamul ve ihracat API reddi. Yerelde sadece ilgili hesap güncellendi; cari bakiyeleri ve muhasebe hareketleri karşılaştırılarak korunduğu doğrulandı.
+
+- Büşra yetki değişikliği sonrası npm run verify tamamlandı: tip/lint, tüm testler, üretim derlemesi ve derlenmiş katalog çalışma kontrolü başarılı.

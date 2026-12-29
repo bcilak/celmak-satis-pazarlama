@@ -1,3 +1,4 @@
+import {applyDomesticPartsAccountPolicy} from './database.ts';
 import {allocateAccountExcess,receiptAllocation} from '../src/paymentAllocation.ts';
 import {quoteOrderChanges} from '../src/quoteOrder.ts';
 import {changeFields} from '../src/changePresentation.ts';
@@ -74,6 +75,7 @@ import { audit, db, migrate, seed, transaction } from "./database.ts";
 
 migrate();
 seed();
+applyDomesticPartsAccountPolicy();
 
 export const app = express();
 const webOrigins = (process.env.WEB_ORIGIN || "http://localhost:3000")

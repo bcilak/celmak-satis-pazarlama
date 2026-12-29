@@ -761,6 +761,18 @@ export function migrate() {
     } finally { db.exec('PRAGMA foreign_keys=ON') }
   }
   db.exec(`UPDATE sales SET approval_required=CASE WHEN status='PENDING_APPROVAL' OR EXISTS(SELECT 1 FROM approvals a WHERE a.entity_type='SALE' AND a.entity_id=sales.id) THEN 1 WHEN status IN ('DRAFT','REVISION_REQUESTED') AND order_kind='MACHINE' THEN 1 WHEN order_kind='SPARE_PART' OR EXISTS(SELECT 1 FROM customers c WHERE c.id=sales.customer_id AND c.is_foreign=1) THEN 0 ELSE 1 END WHERE approval_required IS NULL`)
+  applyDomesticPartsAccountPolicy()
+}
+
+/** Apply the requested account policy without touching commercial records or passwords. */
+export function applyDomesticPartsAccountPolicy(){
+ const before=db.prepare("SELECT id,name,email,role,market_access marketAccess,responsibility_scope responsibilityScope FROM users WHERE lower(trim(email))='busra@celmak.com'").get();
+ if(!before||before.role==='SALES'&&before.marketAccess==='DOMESTIC'&&before.responsibilityScope==='SPARE_PART')return;
+ transaction(()=>{
+  db.prepare("UPDATE users SET role='SALES',market_access='DOMESTIC',responsibility_scope='SPARE_PART' WHERE id=?").run(before.id);
+  db.prepare("UPDATE auth_sessions SET revoked_at=CURRENT_TIMESTAMP WHERE user_id=? AND revoked_at IS NULL").run(before.id);
+  audit(null,'USER_SCOPE_RESTRICTED','user',Number(before.id),before,{role:'SALES',marketAccess:'DOMESTIC',responsibilityScope:'SPARE_PART',reason:'Büşra hesabı kullanıcı talebiyle yalnızca yurt içi yedek parça sorumluluğuna alındı.'},undefined,'busra-domestic-parts-policy');
+ });
 }
 
 function addColumn(table: string, column: string, definition: string) {
