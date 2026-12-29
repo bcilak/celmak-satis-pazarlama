@@ -39,6 +39,7 @@ export const customerTagLabels: Record<string, string> = {
 export const isBuyer = (tags?: string | null) =>
   (tags || "CUSTOMER").split(",").some((tag) => tag === "CUSTOMER" || tag === "DEALER");
 export type Product = {
+  technicalHsCode?:string|null;technicalNetKg?:number|null;technicalGrossKg?:number|null;
   exportConfigOnly?:number;
   catalogModels?: string | null;
   catalogReferences?: string | null;

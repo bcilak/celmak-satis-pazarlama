@@ -1,0 +1,8 @@
+import {useRemoteResource} from './useRemoteResource';
+import {productImageUrl} from './productImages';
+import type {ProductPhoto} from './exportTypes';
+export function QuotePhotoPicker({productId,value,savedPhotos,onChange}:{productId:number;value:number|null|undefined;savedPhotos?:ProductPhoto[];onChange:(id:number|null|undefined)=>void}){
+ const r=useRemoteResource<{photos:ProductPhoto[]}>(`/products/${productId}/technical`);
+ const active=r.data?.photos||[],photos=[...active,...(savedPhotos||[]).filter(p=>p.id===value&&!active.some(a=>a.id===p.id))],selected=value===null?undefined:value===undefined?active[0]:photos.find(p=>p.id===value);
+ return <section className="guided-extra"><h4>Teklifteki ürün görseli</h4>{r.loading?<p>Görseller yükleniyor…</p>:r.error?<p role="alert">Görseller yüklenemedi. <button type="button" onClick={r.reload}>Tekrar dene</button></p>:!photos.length?<p>Bu üründe kayıtlı görsel yok.</p>:<><label className="field">Görsel seçimi<select value={value===undefined?'AUTO':value===null?'NONE':value} onChange={e=>onChange(e.target.value==='AUTO'?undefined:e.target.value==='NONE'?null:Number(e.target.value))}><option value="AUTO">Katalogdaki ilk görseli kullan</option><option value="NONE">Bu üründe görsel kullanma</option>{photos.map(p=><option key={p.id} value={p.id}>{p.caption||`Görsel ${p.id}`}</option>)}</select></label>{selected&&<img src={productImageUrl(selected.url)} alt={selected.caption||'Seçili ürün görseli'} style={{width:180,height:130,objectFit:'contain',maxWidth:'100%'}}/>}<p>Seçtiğiniz görsel kaydedilen teklif ve PDF üzerinde görünür.</p></>}</section>;
+}

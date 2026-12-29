@@ -7,6 +7,7 @@ import {businessPage,businessQuery,businessLink,marketLabels,orderKindLabels,lea
 export function BusinessNavLink(props:NavLinkProps){
  const location=useLocation();
  const query=new URLSearchParams(location.search);
+ if(typeof props.to==='string'&&/^\/urunler(?:\/|\?|$)/.test(props.to)&&/^\/(?:teklifler|ihracat-dosyalari|ihracat-belgeleri)(?:\/|$)/.test(location.pathname))query.set('market','FOREIGN');
  if(['/avanslar','/tahsilatlar','/raporlar/evraksiz','/raporlar/supheli'].includes(location.pathname))query.delete('orderKind');
  return <NavLink {...props} to={typeof props.to==='string'?businessLink(props.to,query.toString()):props.to}/>;
 }

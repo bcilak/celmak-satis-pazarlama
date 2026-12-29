@@ -8,6 +8,7 @@ export const enforceMarketAccess:RequestHandler=(req,res,next)=>{
  const path=req.path.replace(/^\/api/,'');const deny=()=>res.status(403).json({message:'Bu kayıt veya ekran cari bölgesi yetkinizin dışında.'});
  if(/^\/(?:admin|audit-logs|delegations)(?:\/|$)/.test(path)||path.includes('purchasing-sync'))return deny();
  if(market==='DOMESTIC'&&path.startsWith('/customers/foreign-catalog'))return deny();
+ if(market==='DOMESTIC'&&/^\/products\/\d+\/(?:technical|photos)(?:\/|$)/.test(path))return deny();
  if(market==='DOMESTIC'&&(/^\/(?:quotes|export-files|export-documents|export-settings)(?:\/|$)/.test(path)||path==='/reports/foreign-payments'))return deny();
  if(req.query.market&&req.query.market!=='ALL'&&req.query.market!==market)return deny();
  if(market==='DOMESTIC'&&req.query.company==='CELPA'&&!/^\/(?:session|auth|notifications|configuration|approval-assignees)(?:\/|$)/.test(path))return deny();

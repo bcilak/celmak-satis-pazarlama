@@ -1,3 +1,4 @@
+export const PROFORMA_TEMPLATE = "provided-proforma-v2";
 import type { Company } from "./companies";
 import type { ForeignTerms } from "./foreignPayments";
 export type Technical = {
@@ -164,6 +165,7 @@ export const emptyProfile = (): ExportProfile => ({
   banks: [],
 });
 export type ExportFile = {
+  invoiceSourceItems?:{saleItemId:number;quantity:number}[];activeShipmentIds?:number[];progressDocuments?:ExportDocumentSummary[];quoteStatus?:string|null;deliveredCount?:number;
   saleCount?:number;shipmentCount?:number;documentCount?:number;draftCount?:number;issuedCount?:number;invoiceCount?:number;packingCount?:number;saleNumbers?:string|null;quoteNumber?:string|null;
   id: number;
   number: string;
@@ -204,6 +206,7 @@ export type ExportFileDetail = {
   paymentTerms: ForeignTerms;
 };
 export type ExportDocumentSummary = {
+  issuedItems?:{saleItemId:number;quantity:number}[];issuedShipmentIds?:number[];
   id: number;
   fileId: number;
   type: ExportDocumentType;
@@ -219,6 +222,8 @@ export type ExportDocumentDetail = {
   revision: number;
   payload: ExportPayload;
   html: string;
+  previewHtml?: string;
+  previewUpdated?: boolean;
   canEdit: boolean;
   revisions: { revision: number; createdAt: string; createdBy: string }[];
   events: {
@@ -230,3 +235,5 @@ export type ExportDocumentDetail = {
     createdAt: string;
   }[];
 };
+
+export const exportTemplateVersion=(type:ExportDocumentType)=>type==='PROFORMA'?PROFORMA_TEMPLATE:type==='INVOICE'?'provided-invoice-v2':'provided-packing-v3';

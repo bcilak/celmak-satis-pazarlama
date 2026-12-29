@@ -1,3 +1,5 @@
+import {useUnsavedChanges} from './useUnsavedChanges';
+import {UnsavedChangesDialog} from './UnsavedChangesDialog';
 import { useState, type FormEvent } from "react";
 import { api } from "./api";
 import { useRemoteResource } from "./useRemoteResource";
@@ -25,11 +27,12 @@ const labels: Record<keyof Technical, string> = {
   hsCode: "HS / GTİP kodu",
   notes: "Teknik not",
 };
-export function ProductTechnicalEditor({ id }: { id: number }) {
+export function ProductTechnicalEditor({ id,onSaved }: { id: number;onSaved?:()=>void }) {
+  const [notice,setNotice]=useState('');
   const r = useRemoteResource<Card>(`/products/${id}/technical`);
   return (
-    <section className="panel pad">
-      <h2>Görseller ve teknik bilgiler</h2>
+    <section className="panel pad" id="teknik-bilgiler" style={{scrollMarginTop:24}}>
+      <h2>Görseller ve teknik bilgiler · HS / kg</h2><p>HS kodunu, tek ürünün ağırlığını, ölçülerini ve İngilizce adını girip Teknik bilgileri kaydet düğmesine basın. Bilgiler yeni teklif ve ihracat belgelerinde kullanılır; eski belgeler korunur.</p>{notice&&<p role="status" className="info-note">{notice}</p>}
       <p className="info-note">
         Bilinmeyen değerleri boş bırakın. Paket ölçüsü ve birim brüt kg
         referanstır; gerçek sevkiyatın kap adedi ve toplam brüt kg bilgisi
@@ -39,7 +42,7 @@ export function ProductTechnicalEditor({ id }: { id: number }) {
         <Editor
           key={`${id}-${r.data.version}-${r.data.photos.map((p) => `${p.id}:${p.primary}`).join()}`}
           card={r.data}
-          reload={r.reload}
+          reload={()=>{setNotice('Ürün kartı güncellendi. Geçmiş teklif ve belgeler değişmedi.');r.reload();onSaved?.();}}
         />
       ) : (
         <ListLoadStatus {...r} onRetry={r.reload} />
@@ -48,24 +51,28 @@ export function ProductTechnicalEditor({ id }: { id: number }) {
   );
 }
 function Editor({ card, reload }: { card: Card; reload: () => void }) {
+  const guard=useUnsavedChanges();
   const [technical, setTechnical] = useState(card.technical),
     [unit, setUnit] = useState(card.unit),
     [busy, setBusy] = useState(false),
     [message, setMessage] = useState("");
   async function save(e: FormEvent) {
     e.preventDefault();
+    if(busy)return;
+    if(technical.netKg!==null&&technical.grossKg!==null&&technical.grossKg<technical.netKg){setMessage("Birim brüt kg, birim net kg değerinden küçük olamaz. Ağırlıkları kontrol edin.");return;}
     setBusy(true);
     setMessage("");
     try {
       await api(`/products/${card.productId}/technical`, {
         method: "PUT",
+        previewBefore:{unit:card.unit,technical:card.technical},
         body: JSON.stringify({
           expectedVersion: card.version,
           unit,
           technical,
         }),
       });
-      reload();
+      guard.allowLeave();reload();
     } catch (e) {
       setMessage((e as Error).message);
     } finally {
@@ -103,7 +110,8 @@ function Editor({ card, reload }: { card: Card; reload: () => void }) {
   }
   return (
     <>
-      <form onSubmit={save}>
+      {!card.canEdit&&<p className="info-note">Bu ürün kartını görüntüleyebilirsiniz; bilgileri düzenleme yetkiniz yok.</p>}
+      <UnsavedChangesDialog guard={guard}/><form onSubmit={save} onChange={guard.markDirty}>
         <fieldset disabled={!card.canEdit || busy}>
           <div className="form-grid">
             <label className="field">
@@ -126,6 +134,8 @@ function Editor({ card, reload }: { card: Card; reload: () => void }) {
                     type={numeric ? "number" : "text"}
                     step="any"
                     min={numeric ? "0.000001" : undefined}
+                    max={numeric ? 1e9 : undefined}
+                    maxLength={numeric?undefined:k==='notes'?2000:k==='englishName'?500:32}
                     value={value ?? ""}
                     onChange={(e) =>
                       setTechnical((t) => ({
@@ -147,6 +157,7 @@ function Editor({ card, reload }: { card: Card; reload: () => void }) {
           )}
         </fieldset>
       </form>
+      {guard.dirty&&<p className="info-note">Teknik bilgilerde kaydedilmemiş değişiklik var. Görsel eklemeden veya değiştirmeden önce Teknik bilgileri kaydet düğmesine basın.</p>}
       <div className="export-photos">
         {card.photos.map((p) => (
           <figure key={p.id}>
@@ -159,14 +170,14 @@ function Editor({ card, reload }: { card: Card; reload: () => void }) {
               <>
                 <button
                   className="mini-btn"
-                  disabled={busy || !!p.primary}
+                  disabled={busy || guard.dirty || !!p.primary}
                   onClick={() => photo(p.id, { primary: true })}
                 >
                   Ana görsel yap
                 </button>
                 <button
                   className="mini-btn"
-                  disabled={busy}
+                  disabled={busy||guard.dirty}
                   onClick={() => photo(p.id, { active: false })}
                 >
                   Kaldır
@@ -180,7 +191,7 @@ function Editor({ card, reload }: { card: Card; reload: () => void }) {
         <label className="field">
           Ürün görseli yükle (JPEG, PNG, WebP; en fazla 2 MB)
           <input
-            disabled={busy}
+            disabled={busy||guard.dirty}
             type="file"
             accept="image/png,image/jpeg,image/webp"
             onChange={(e) => {

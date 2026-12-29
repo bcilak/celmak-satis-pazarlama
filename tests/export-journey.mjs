@@ -1,0 +1,31 @@
+import assert from 'node:assert/strict';import {exportJourney} from '../src/exportJourneyModel.ts';
+const base={id:1,company:'CELPA',customerId:3,canEdit:true,saleCount:0,shipmentCount:0,deliveredCount:0,quoteId:null,progressDocuments:[]};
+const doc=(type,status='ISSUED',revision=1)=>({id:{PROFORMA:1,INVOICE:2,PACKING:3}[type],type,currentRevision:revision,issuedRevision:status==='ISSUED'?1:null,status});
+let j=exportJourney(base);assert.equal(j.next.key,'PROFORMA');assert.equal(j.steps[0].status,'optional');assert.ok(j.next.href.includes('company=CELPA'));assert.ok(j.steps.find(s=>s.key==='INVOICE').href.includes('#siparis-bagla'));
+j=exportJourney({...base,progressDocuments:[doc('PROFORMA','DRAFT')]});assert.equal(j.next.key,'PROFORMA');assert.ok(j.next.href.includes('/ihracat-belgeleri/1'));
+j=exportJourney({...base,progressDocuments:[doc('PROFORMA')]});assert.equal(j.next.key,'ORDER');
+j=exportJourney({...base,saleCount:1});assert.equal(j.next.key,'INVOICE');assert.equal(j.steps.find(s=>s.key==='PROFORMA').status,'optional');
+j=exportJourney({...base,saleCount:1,progressDocuments:[doc('INVOICE')]});assert.equal(j.next.key,'SHIPMENT');
+j=exportJourney({...base,saleCount:1,shipmentCount:1,progressDocuments:[doc('INVOICE')]});assert.equal(j.next.key,'PACKING');assert.notEqual(j.steps.find(s=>s.key==='SHIPMENT').status,'done');
+j=exportJourney({...base,saleCount:1,shipmentCount:1,progressDocuments:[doc('INVOICE'),doc('PACKING')]});assert.equal(j.next.key,'SHIPMENT');
+j=exportJourney({...base,saleCount:1,shipmentCount:1,deliveredCount:1,progressDocuments:[doc('INVOICE'),doc('PACKING')]});assert.equal(j.next.key,'REVIEW');
+j=exportJourney({...base,saleCount:1,shipmentCount:1,progressDocuments:[doc('INVOICE'),doc('PACKING','CANCELLED')]});assert.equal(j.next.key,'PACKING');
+j=exportJourney({...base,saleCount:1,shipmentCount:1,progressDocuments:[doc('INVOICE','ISSUED',2),doc('PACKING')]});assert.equal(j.next.key,'INVOICE');assert.equal(j.next.status,'draft');
+j=exportJourney({...base,canEdit:false});assert.ok(!j.next.href.includes('belge-yeni'));
+// A packing list for one shipment cannot mark later shipments as documented.
+const packed={...doc('PACKING'),issuedShipmentIds:[10]},invoiced=doc('INVOICE');
+const twoShipments={...base,saleCount:1,shipmentCount:2,deliveredCount:2,activeShipmentIds:[10,11],progressDocuments:[invoiced,packed]};
+j=exportJourney(twoShipments);assert.equal(j.next.key,'PACKING');assert.equal(j.next.status,'ready');assert.ok(j.next.state.includes('1 sevkiyat'));assert.ok(j.next.href.includes('type=PACKING'));
+j=exportJourney({...twoShipments,canEdit:false});assert.equal(j.next.key,'PACKING');assert.ok(!j.next.href.includes('belge-yeni'));
+j=exportJourney({...twoShipments,progressDocuments:[invoiced,packed,{...doc('PACKING'),id:4,issuedShipmentIds:[11]}]});assert.equal(j.next.key,'REVIEW');
+j=exportJourney({...twoShipments,activeShipmentIds:[10]});assert.equal(j.next.key,'REVIEW');
+j=exportJourney(twoShipments,{sales:[{id:1}],shipments:[{id:10,status:'DELIVERED'},{id:11,status:'CANCELLED'}],documents:[invoiced,packed]});assert.equal(j.next.key,'REVIEW');
+j=exportJourney({...twoShipments,progressDocuments:[invoiced,{...packed,currentRevision:2}]});assert.equal(j.next.status,'draft');assert.ok(j.next.href.includes('/ihracat-belgeleri/3'));
+// Partial invoices and orders added later keep the remaining quantities visible.
+const partialInvoice={...doc('INVOICE'),issuedItems:[{saleItemId:30,quantity:2}]};
+const pendingInvoice={...base,saleCount:2,invoiceSourceItems:[{saleItemId:30,quantity:3},{saleItemId:31,quantity:1}],progressDocuments:[partialInvoice]};
+j=exportJourney(pendingInvoice);assert.equal(j.next.key,'INVOICE');assert.equal(j.next.status,'ready');assert.ok(j.next.state.includes('2 sipariş kaleminde'));
+j=exportJourney({...pendingInvoice,progressDocuments:[partialInvoice,{...doc('INVOICE'),id:9,issuedItems:[{saleItemId:30,quantity:1},{saleItemId:31,quantity:1}]}]});assert.equal(j.next.key,'SHIPMENT');
+j=exportJourney({...pendingInvoice,canEdit:false});assert.ok(!j.next.href.includes('belge-yeni'));
+const before=JSON.stringify(base);exportJourney(base);assert.equal(JSON.stringify(base),before);
+console.log('PASS export journey: optional quote, direct proforma, order prerequisites, exact drafts, issued revisions, cancelled documents, shipment-versus-delivery, read-only links and company context.');

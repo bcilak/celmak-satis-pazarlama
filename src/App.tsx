@@ -1,3 +1,6 @@
+import {focusFormField} from './guidedFormBehavior';
+import {ProductCards} from './ProductCards';
+import {SaleExportDocuments} from './SaleExportDocuments';
 import {prepareQuoteOrder,quoteOrderChanges} from './quoteOrder';
 import {SaleFormNameEditor} from "./SaleFormNameEditor";
 import {RecordChangeHistory} from "./RecordChangeHistory";
@@ -317,6 +320,7 @@ function App() {
     ["SALES","/ihracat-dosyalari","İhracat dosyaları",<FileText/>],
     ["SALES","/satislar","Siparişler",<ShoppingCart/>],
     ["SALES","/yedek-parcalar","Yedek Parçalar",<Boxes/>],
+    ["SALES","/urunler?market=FOREIGN","Yurt dışı ürün kartları · HS / kg",<Boxes/>],
     ["SALES","/raporlar","Raporlar",<ChartColumn/>],
     ["SALES","/raporlar/evraksiz","Evraksız Alacaklar",<FileClock/>],
     ["SALES","/raporlar/supheli","Şüpheli Alacaklar",<FileClock/>],
@@ -339,7 +343,7 @@ function App() {
           <span className="brand-caption">SATIŞ VE SİPARİŞ YÖNETİMİ</span>
         </NavLink>
         <nav>
-          {menu.filter(([permission,to])=>marketPathAllowed(session.currentUser,to as string)&&can(permission)&&!(session.currentUser.responsibilityScope==="SPARE_PART"&&to==="/raporlar/supheli")).map(([,to,label,icon])=><SideLink key={to} to={to} icon={icon} label={label} badge={to==="/onaylar"&&pendingApprovals>0?String(pendingApprovals):undefined} close={()=>setMobileOpen(false)}/>)}
+          {menu.filter(([permission,to])=>marketPathAllowed(session.currentUser,to as string)&&!(to.startsWith('/urunler?')&&new URLSearchParams(marketLocation.search).get('market')==='DOMESTIC')&&can(permission)&&!(session.currentUser.responsibilityScope==="SPARE_PART"&&to==="/raporlar/supheli")).map(([,to,label,icon])=><SideLink key={to} to={to} icon={icon} label={label} badge={to==="/onaylar"&&pendingApprovals>0?String(pendingApprovals):undefined} close={()=>setMobileOpen(false)}/>)}
         </nav>
         <div className="sidebar-foot">
           <ShieldCheck />
@@ -406,6 +410,7 @@ function App() {
             />
             <Route path="/satislar/yeni" element={guard("SALES",<NewSale key="new" user={session.currentUser} />)} />
             <Route path="/satislar/:id/duzenle" element={guard("SALES",<NewSale key="edit" user={session.currentUser} />)} />
+            <Route path="/urunler" element={guard("SALES",<ProductCards/>)}/>
             <Route path="/urunler/:id" element={guard("SALES",<ProductDetail/>)}/>
             <Route path="/yedek-parcalar" element={guard("SALES",<SpareParts user={session.currentUser} />)} />
             <Route path="/yedek-parcalar/yeni" element={guard("SALES",<NewSale key="spare" spare user={session.currentUser} />)} />
@@ -1559,8 +1564,9 @@ function SaleDetail({user}:{user:User}){
   const method=`${foreignPaymentLabel(s.foreignPaymentTerms,paymentTypeLabel(s.paymentMethod))}${s.paymentMethod==="CREDIT_CARD"&&s.cardInstallments&&s.cardInstallments>1?` · ${s.cardInstallments} taksit`:""}`;
   return <><PageHead eyebrow={`${s.customerCode} · ${s.number}`} title={<RecordLink kind="customer" id={s.customerId}>{s.customerName}</RecordLink>} description={`Sipariş tarihi ${dateOnly(s.orderDate || s.createdAt.slice(0, 10))} · ${s.createdBy} tarafından ${formatDate(s.createdAt)} tarihinde girildi.`} action={<div className="head-actions">{["ADMIN","SALES"].includes(user.role)&&(user.role==="ADMIN"||user.permissions?.includes("SALES"))&&<NavLink className="mini-btn" to={`/satislar/yeni?kopya=${s.id}`}>Bu siparişten yeni taslak</NavLink>}{user.permissions?.includes("RECEIPTS")&&<NavLink className="mini-btn" to={`/tahsilatlar?customerId=${s.customerId}`}>Tahsilatlar</NavLink>}{canCreateShipment(user)&&(!isResponsible(user)||s.responsibleUserId===user.id)&&["APPROVED","COMPLETED"].includes(s.status)&&<NavLink className="mini-btn" to={`/sevkiyatlar/yeni?saleId=${s.id}`}>Sevkiyat hazırla</NavLink>}{canOpenModule(user,"SALES")&&<NavLink className="primary-btn" to={`/satislar/${s.id}/yazdir`}><Printer/>Sipariş PDF</NavLink>}</div>}/>
     {message&&<Toast text={message} close={()=>setMessage("")}/>}
-    {s.isForeign&&["ADMIN","SALES"].includes(user.role)&&["APPROVED","COMPLETED"].includes(s.status)&&<p><NavLink className="mini-btn" to={`/ihracat-dosyalari/yeni?saleId=${s.id}&customerId=${s.customerId}&currency=${s.currency}&company=${s.company||'CELMAK'}`}>Bu siparişten ihracat dosyası hazırla</NavLink></p>}
+    {s.isForeign&&["ADMIN","SALES"].includes(user.role)&&["APPROVED","COMPLETED"].includes(s.status)&&<p><NavLink className="mini-btn" to={`/ihracat-dosyalari/yeni?saleId=${s.id}&customerId=${s.customerId}&currency=${s.currency}&company=${s.company||'CELMAK'}`}>Bu sipariş için ihracat takip kaydı aç</NavLink></p>}
     <p className="info-note">İşlem şirketi: {companies[s.company||"CELMAK"].name}{s.sourceQuoteId&&<> · Kaynak teklif: <NavLink to={`/teklifler/${s.sourceQuoteId}?revision=${s.sourceQuoteRevision}&company=${s.company}`}>{s.sourceQuoteNumber} / R{s.sourceQuoteRevision}</NavLink></>}</p>
+    {user.responsibilityScope!=='SPARE_PART'&&<SaleExportDocuments data={data} canEdit={['ADMIN','SALES'].includes(user.role)}/>}
     <div className="sale-detail-grid"><section className="panel"><PanelTitle title="Satılan ürünler"/><div className="table-wrap"><table><thead><tr><th>Ürün</th><th>Miktar</th><th>{noVat?"Birim fiyat":"Birim fiyat (KDV dahil)"}</th>{!noVat&&<th>KDV</th>}<th>Satır toplamı</th></tr></thead><tbody>{data.items.map(x=><tr key={x.id}><td><b><RecordLink kind="product" id={x.productId}>{x.name}</RecordLink></b><small>{[x.model,x.code].filter(Boolean).join(" · ")}</small><TrailerDetails raw={x.trailerConfigJson}/></td><td>{x.quantity} {x.unit}{x.shippedQuantity>0&&<small>{x.shippedQuantity} sevk edildi{x.returnedQuantity>0?` · ${x.returnedQuantity} iade`:""}</small>}</td><td>{money(x.lineTotal/x.quantity,s.currency)}</td>{!noVat&&<td>%{x.vatRate}</td>}<td className="amount">{money(x.lineTotal,s.currency)}</td></tr>)}</tbody></table></div></section><aside className="panel sale-financial-summary"><PanelTitle title="Finansal özet"/><p><span>{noVat?"Ürün toplamı":"Ara toplam (KDV hariç)"}</span><b>{money(s.subtotal,s.currency)}</b></p>{!noVat&&<p><span>KDV</span><b>{money(s.vatTotal,s.currency)}</b></p>}<p className="grand"><span>Genel toplam</span><b>{money(s.grandTotal,s.currency)}</b></p><p><span>Yeni peşinat</span><b>{money(s.downPayment,s.currency)}</b></p><p><span>Cari avansından mahsup</span><b>{money(s.advanceAmount,s.currency)}</b></p>{s.advanceAmount>0&&<p><span>TL bakiyeden kullanılan · kayıtlı kur {s.exchangeRate}</span><b>{money(s.advanceAppliedTry??s.advanceAmount*s.exchangeRate)}</b></p>}{data.returns.length>0&&<p><span>İade edilen</span><b>− {money(data.returns.reduce((sum,r)=>sum+r.grandTotal,0),s.currency)}</b></p>}<p><span>Sipariş notu</span><b>{s.note||"—"}</b></p><p><span>Ödeme şekli</span><b>{method}</b></p><p><span>{s.approvalRequired===0?"İşlem akışı":"Onay yetkilisi"}</span><b>{s.approvalRequired===0?"Onay gerektirmez · sipariş kaydında sabit":"Yönetici onayı · "+(s.approvalAssignee||"Belirlenmedi")}</b></p><Status value={s.status} label={s.status==="APPROVED"&&s.approvalRequired===0?"Kesinleşti":undefined}/></aside></div>
     {data.quoteConversion&&<section className="panel pad"><h2>Tekliften siparişe geçiş kaydı</h2><p>{data.quoteConversion.actor} · {formatDate(data.quoteConversion.createdAt)}</p><p><strong>Gerekçe:</strong> {data.quoteConversion.reason||'Kaynak teklif korundu; varsa belirtilmemiş miktarlar tamamlandı.'}</p>{data.quoteConversion.changes.length>0?<div className="table-wrap"><table><thead><tr><th>Alan</th><th>Kaynak teklif</th><th>Sipariş oluşturulurken</th></tr></thead><tbody>{data.quoteConversion.changes.map((c,i)=><tr key={i}><td>{c.field}</td><td>{c.before}</td><td>{c.after}</td></tr>)}</tbody></table></div>:<p>Teklifteki ürünler, fiyatlar ve koşullar aynen aktarıldı.</p>}</section>}
     <OrderNextSteps data={data} user={user}/>
@@ -1945,9 +1951,10 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
   const canCoverShortfall = exchangeRate>0 && Number((shortfall*exchangeRate).toFixed(2))<=Number(unusedAdvance.toFixed(2));
   const quoteChanges=sourceOffer?quoteOrderChanges(sourceOffer.payload,{items:lines,currency,exchangeRate,foreignPaymentTerms:foreignTerms,note}):[];
   const quoteNeedsReason=quoteChanges.some(c=>c.requiresReason);
+  const quoteReasonIssueText="Tekliften farklı düzenlemelerin gerekçesini girin";
   const saveIssues=[
     sourceQuoteId&&!sourceOffer?'Kaynak teklif yüklenemedi; boş sipariş kaydedilemez':'',
-    quoteNeedsReason&&quoteConversionReason.trim().length<3?'Tekliften farklı düzenlemelerin gerekçesini girin':'',
+    quoteNeedsReason&&quoteConversionReason.trim().length<3?quoteReasonIssueText:'',
     directOrder&&orderKind==="SPARE_PART"&&immediateShipment&&recipientName.trim().length<2?"Teslim alan kişiyi girin":"",
     useForeignTerms&&Math.abs(foreignTerms.rows.reduce((sum,row)=>sum+row.percent,0)-100)>0.00001?"Ödeme yüzdeleri toplamı %100 olmalı":"",
     foreignOrder&&!issuerCompany?"Siparişi düzenleyen şirketi seçin":"",
@@ -2049,7 +2056,7 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
       />
       <ScreenGuide title="Siparişi müşteri, ürün ve ödeme sırasıyla hazırlayın." steps={["Müşteriyi seçip bakiye ve risk bilgisini kontrol edin.",foreignOrder?"Ürünleri ekleyip miktar ve fiyatı doğrulayın; yurt dışı siparişinde KDV uygulanmaz.":"Ürünleri ekleyin; miktar, birim fiyat ve KDV oranını doğrulayın.",directOrder?"Ödemeyi düzenleyip siparişi kaydedin; elden teslimse Hemen sevk et seçeneğini işaretleyin.":"Peşinat ile vade planını düzenleyip doğru yetkiliye gönderilecek taslağı oluşturun."]} note="Eksik veya fazla ödeme varsa kaydederken nasıl izleneceği sorulur. Her vade tarihi ve tutarı ayrı ayrı değiştirilebilir."/>
       {!!copyId&&!editId&&<p className="info-note" role="status">Yeni bir sipariş hazırlıyorsunuz. Yalnızca müşteri ve ürünler alındı; önceki tahsilat, avans, vade, onay ve sevkiyatlar taşınmadı. Fiyatları ve kuru kontrol edip formda yer alacak ismi ve yeni ödeme planını girin.</p>}
-      {sourceOffer&&<section className="panel pad"><h2>Tekliften siparişe geçiş</h2><p>{quoteChanges.length?'Siparişinizin kaynak tekliften farkları aşağıda gösterilir.':'Ürünler ve ticari koşullar kaynak teklifle aynı. Miktarları ve ödeme tarihlerini kontrol edin.'} Sipariş formunda görünecek ismi ayrıca girin. Kur, teklifin referans kuruyla gelir ve elle değiştirilebilir. B/L, banka ve sipariş teyidi gibi gerçekleşen olay tarihleri yeni sipariş için yeniden doğrulanır; tekliften gerçekleşmiş işlem gibi taşınmaz.</p>{quoteChanges.length>0&&<div className="table-wrap"><table><thead><tr><th>Alan</th><th>Teklif</th><th>Sipariş</th></tr></thead><tbody>{quoteChanges.map((c,i)=><tr key={i}><td>{c.field}</td><td>{c.before}</td><td>{c.after}</td></tr>)}</tbody></table></div>}<label className="field"><span>Tekliften farklı düzenlemelerin gerekçesi {quoteNeedsReason?'(zorunlu)':'(isteğe bağlı)'}</span><textarea maxLength={500} required={quoteNeedsReason} minLength={quoteNeedsReason?3:undefined} value={quoteConversionReason} onChange={e=>{guard.markDirty();setQuoteConversionReason(e.target.value);}} placeholder="Örnek: Müşteri iki makine yerine üç makine istedi; birim fiyat güncellendi."/></label></section>}
+      {sourceOffer&&<section className="panel pad"><h2>Tekliften siparişe geçiş</h2><p>{quoteChanges.length?'Siparişinizin kaynak tekliften farkları aşağıda gösterilir.':'Ürünler ve ticari koşullar kaynak teklifle aynı. Miktarları ve ödeme tarihlerini kontrol edin.'} Sipariş formunda görünecek ismi ayrıca girin. Kur, teklifin referans kuruyla gelir ve elle değiştirilebilir. B/L, banka ve sipariş teyidi gibi gerçekleşen olay tarihleri yeni sipariş için yeniden doğrulanır; tekliften gerçekleşmiş işlem gibi taşınmaz.</p>{quoteChanges.length>0&&<div className="table-wrap"><table><thead><tr><th>Alan</th><th>Teklif</th><th>Sipariş</th></tr></thead><tbody>{quoteChanges.map((c,i)=><tr key={i}><td>{c.field}</td><td>{c.before}</td><td>{c.after}</td></tr>)}</tbody></table></div>}<label className="field"><span>Tekliften farklı düzenlemelerin gerekçesi {quoteNeedsReason?'(zorunlu)':'(isteğe bağlı)'}</span><textarea id="quote-conversion-reason" aria-describedby="quote-conversion-reason-help" maxLength={500} required={quoteNeedsReason} minLength={quoteNeedsReason?3:undefined} value={quoteConversionReason} onChange={e=>{guard.markDirty();setQuoteConversionReason(e.target.value);}} placeholder="Örnek: Müşteri iki makine yerine üç makine istedi; birim fiyat güncellendi."/><small id="quote-conversion-reason-help">Gerekçeyi bu kutuya yazın. Örnek: Müşteri miktarı değiştirdi veya yeni fiyat üzerinde anlaşıldı. Gerekçe zorunluysa en az 3 karakter girin; açıklama kaynak teklifi değiştirmez, siparişle birlikte kaydedilir.</small></label></section>}
       <div className="stepper">
         <span className="active">
           1 <b>Müşteri</b>
@@ -2487,7 +2494,7 @@ function NewSale({spare=false,user}:{spare?:boolean;user:User}) {
               <b>{money(total * exchangeRate)}</b>
             </div>
           )}
-          {!!saveIssues.length&&<p className="info-note" role="status"><b>Kaydetmek için:</b> {saveIssues.join(". ")}.</p>}
+          {!!saveIssues.length&&<p className="info-note" role="status"><b>Kaydetmek için:</b> {saveIssues.map((issue,i)=><span key={issue}>{i>0&&". "}{issue===quoteReasonIssueText?<button type="button" className="form-issue-link" aria-controls="quote-conversion-reason" onClick={()=>focusFormField("quote-conversion-reason")}>{issue} → Gerekçe alanına git</button>:issue}</span>)}.</p>}
           <button
             className="primary-btn full"
             disabled={busy || saveIssues.length>0}

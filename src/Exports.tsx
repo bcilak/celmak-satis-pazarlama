@@ -1,3 +1,4 @@
+import {ExportJourney} from './ExportJourney';
 import {GuidedSection,FormSteps} from './GuidedForm';
 import {revealInvalidField,revealSectionLink} from './guidedFormBehavior';
 import {ExportLineEditor,ExportLiveSummary,ExportPackingProgress} from './ExportLineEditor';
@@ -14,13 +15,14 @@ import { api } from "./api";
 import { BusinessNavLink as NavLink } from "./BusinessFilterControls";
 import { useRemoteResource } from "./useRemoteResource";
 import { ListLoadStatus } from "./ListLoadStatus";
-import { companies } from "./companies";
+import { companies, type Company } from "./companies";
 import { businessToday } from "./businessDate";
 import { ForeignPaymentEditor } from "./ForeignPaymentEditor";
 import { foreignTermsEnglish } from "./foreignPayments";
 import { useUnsavedChanges } from "./useUnsavedChanges";
 import { UnsavedChangesDialog } from "./UnsavedChangesDialog";
 import {
+  exportTemplateVersion,
   documentLabels,
   type ExportDocumentType,
   type ExportFileDetail,
@@ -28,7 +30,7 @@ import {
   type ExportPayload,
   type ExportLine,
 } from "./exportTypes";
-import type { Customer, Sale } from "./types";
+import type { Customer, Sale, Product } from "./types";
 import { money } from "./types";
 import { useNavigationUser } from "./navigationUser";
 const labels = {
@@ -46,179 +48,31 @@ export function ExportScreen() {
  return <div className="export-workspace" onClick={revealSectionLink}>{content}</div>;
 }
 function NewFile() {
-  const guard=useUnsavedChanges(),saving=useRef(false);
-  const [params] = useSearchParams(),
-    nav = useNavigate(),
-    user = useNavigationUser();
-  const [customerId, setCustomer] = useState(
-      Number(params.get("customerId") || 0),
-    ),
-    [currency, setCurrency] = useState(params.get("currency") || "EUR"),
-    [title, setTitle] = useState(""),
-    [saleIds, setSales] = useState<number[]>(
-      params.get("saleId") ? [Number(params.get("saleId"))] : [],
-    ),
-    [message, setMessage] = useState(""),
-    [busy, setBusy] = useState(false);
-  const buyers = useRemoteResource<Customer[]>(
-      "/customers?market=FOREIGN&leadSource=ALL",
-    ),
-    sales = useRemoteResource<Sale[]>(
-      "/sales?market=FOREIGN&orderKind=ALL&leadSource=ALL",
-    );
-  const eligible = (sales.data || []).filter(
-    (s) =>
-      s.customerId === customerId &&
-      s.currency === currency &&
-      ["APPROVED", "COMPLETED"].includes(s.status) &&
-      s.canManage !== false,
-  );
-  async function save(e: FormEvent) {
-    e.preventDefault();if(saving.current)return;saving.current=true;
-    setBusy(true);setMessage('');
-    try {
-      if(saleIds.some(id=>!eligible.some(s=>s.id===id)))throw new Error('Seçili siparişlerden biri artık bu alıcı, şirket veya para birimine uygun değil. Seçimleri yenileyin.');
-      const r = await api<{ id: number }>("/export-files", {
-        method: "POST",
-        body: JSON.stringify({
-          customerId,
-          currency,
-          title,
-          saleIds: saleIds.filter((id) => eligible.some((s) => s.id === id)),
-          quoteId: params.get("quoteId") ? Number(params.get("quoteId")) : null,
-          quoteRevision: params.get("quoteRevision")
-            ? Number(params.get("quoteRevision"))
-            : null,
-        }),
-      });
-      guard.allowLeave();
-      nav(
-        `/ihracat-dosyalari/${r.id}?company=${params.get("company") || "CELMAK"}`,
-      );
-    } catch (e) {
-      setMessage((e as Error).message);
-    } finally {
-      saving.current=false;setBusy(false);
-    }
-  }
-  if (
-    !user ||
-    user.responsibilityScope === "SPARE_PART" ||
-    !["ADMIN", "SALES"].includes(user.role)
-  )
-    return <p className="info-note">Dosya hazırlama yetkiniz yok.</p>;
-  return (
-    <>
-      <header className="export-page-head"><div><span className="eyebrow">1 · DOSYAYI AÇ</span><h1>Yeni ihracat dosyası</h1><p>Bu dosya aynı satışa ait belgeleri bir arada tutan klasörünüzdür. Açtıktan sonra proforma, ticari fatura veya paketleme listesi hazırlayacaksınız.</p></div><NavLink className="mini-btn" to="/ihracat-dosyalari">Dosyalara dön</NavLink></header>
-      <section className="panel export-start-guide"><h2>Nasıl başlayayım?</h2><ol><li><b>Şirketi kontrol edin:</b> Şu an {companies[(params.get('company')==='CELPA'?'CELPA':'CELMAK')].name} için dosya açıyorsunuz. Üstteki şirket seçimi hangi şirketin belgelerini hazırladığınızı belirler.</li><li><b>Alıcıyı ve para birimini seçin:</b> Aşağıda yalnızca bu bilgilere uyan kesinleşmiş siparişler listelenir.</li><li><b>İlgili siparişleri işaretleyin:</b> Aynı gönderide birden fazla sipariş bulunabilir. Dosya adı yalnızca sizin takibiniz içindir.</li></ol>{!params.get('quoteId')&&<p>Sipariş henüz yoksa önce <NavLink to="/teklifler">ilgili teklifi açın</NavLink> ve tekliften proforma / ihracat dosyası hazırlama bağlantısını kullanın. Kaynağı olmayan boş bir dosya açmanız gerekmez.</p>}</section>
-      <p className="info-note">
-        Aynı şirket, alıcı ve para birimindeki ana mamul ve yedek parça
-        siparişlerini birlikte seçebilirsiniz. Belgeler yeni borç, tahsilat veya
-        sevkiyat oluşturmaz.
-      </p>
-      <ListLoadStatus
-        loading={buyers.loading || sales.loading}
-        error={buyers.error || sales.error}
-        onRetry={() => {
-          buyers.reload();
-          sales.reload();
-        }}
-      />
-      <form onSubmit={save} onChange={guard.markDirty} className="panel pad">
-        <fieldset disabled={busy}>
-          <div className="form-grid">
-            <label className="field">
-              Dosya adı
-              <input
-                required
-                value={title}
-                maxLength={200}
-                placeholder="Örn: AGRIBAU · Ocak 2027 gönderisi"
-                onChange={(e) => setTitle(e.target.value)}
-              />
-            </label>
-            <label className="field">
-              Alıcı
-              <select
-                required
-                disabled={!!params.get("quoteId")}
-                value={customerId}
-                onChange={(e) => {
-                  setCustomer(Number(e.target.value));
-                  setSales([]);
-                }}
-              >
-                <option value="0">Seçin</option>
-                {(buyers.data || [])
-                  .filter((c) => c.isForeign && c.active !== 0)
-                  .map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-              </select>
-            </label>
-            <label className="field">
-              Para birimi
-              <select
-                disabled={!!params.get("quoteId")}
-                value={currency}
-                onChange={(e) => {
-                  setCurrency(e.target.value);
-                  setSales([]);
-                }}
-              >
-                {["TRY", "EUR", "USD"].map((c) => (
-                  <option key={c}>{c}</option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <h2>Onaylı siparişler</h2>
-          {eligible.map((s) => (
-            <label key={s.id} className="export-check">
-              <input
-                type="checkbox"
-                checked={saleIds.includes(s.id)}
-                onChange={(e) =>
-                  setSales((ids) =>
-                    e.target.checked
-                      ? [...ids, s.id]
-                      : ids.filter((id) => id !== s.id),
-                  )
-                }
-              />
-              {s.number} ·{" "}
-              {s.orderKind === "MACHINE" ? "Ana mamul" : "Yedek parça"} ·{" "}
-              {money(s.grandTotal, s.currency)} <NavLink to={`/satislar/${s.id}`}>Siparişi incele →</NavLink>
-            </label>
-          ))}
-          {!eligible.length && (
-            <p className="info-note">{!customerId?'Önce alıcıyı seçin; uygun siparişler burada görünecek.':'Bu şirket, alıcı ve para biriminde bağlanabilecek kesinleşmiş sipariş yok.'} <NavLink to="/satislar?market=FOREIGN">Yurt dışı siparişleri kontrol et →</NavLink></p>
-          )}
-          {params.get("quoteId") && (
-            <p>
-              Kaynak teklif: #{params.get("quoteId")} / R
-              {params.get("quoteRevision")}. Siparişsiz dosyada yalnızca
-              proforma hazırlanabilir.
-            </p>
-          )}
-          <button
-            className="primary-btn"
-            disabled={(!saleIds.length && !params.get("quoteId")) || busy || buyers.loading || sales.loading || !!buyers.error || !!sales.error}
-          >
-            {busy?"Dosya açılıyor…":"Dosyayı aç ve belgeleri hazırlamaya geç"}
-          </button>
-        </fieldset>
-        {message && (
-          <p role="alert" className="info-note">
-            {message}
-          </p>
-        )}
-      </form>
-      <UnsavedChangesDialog guard={guard}/>
-    </>
-  );
+ const guard=useUnsavedChanges(),saving=useRef(false),[params]=useSearchParams(),nav=useNavigate(),user=useNavigationUser();
+ const [company,setCompany]=useState<Company|''>(()=>params.get('company')==='CELPA'?'CELPA':params.get('company')==='CELMAK'?'CELMAK':''),[mode,setMode]=useState<'DIRECT'|'ORDER'|'QUOTE'>(()=>params.get('quoteId')?'QUOTE':params.get('saleId')?'ORDER':'DIRECT');
+ const [customerId,setCustomer]=useState(Number(params.get('customerId')||0)),[currency,setCurrency]=useState(params.get('currency')||'EUR'),[title,setTitle]=useState(''),[saleIds,setSales]=useState<number[]>(params.get('saleId')?[Number(params.get('saleId'))]:[]),[message,setMessage]=useState(''),[busy,setBusy]=useState(false);
+ const buyers=useRemoteResource<Customer[]>(company?`/customers?market=FOREIGN&leadSource=ALL&company=${company}`:null),sales=useRemoteResource<Sale[]>(company&&mode==='ORDER'?`/sales?market=FOREIGN&orderKind=ALL&leadSource=ALL&company=${company}`:null);
+ const eligible=(sales.data||[]).filter(s=>s.customerId===customerId&&s.currency===currency&&['APPROVED','COMPLETED'].includes(s.status)&&s.canManage!==false);
+ async function save(e:FormEvent){
+  e.preventDefault();if(saving.current||!company||!customerId||!title.trim())return;
+  saving.current=true;setBusy(true);setMessage('');
+  try{
+   if(mode==='ORDER'&&(!saleIds.length||saleIds.some(id=>!eligible.some(s=>s.id===id))))throw new Error('Listeden bu şirket, alıcı ve para birimine ait en az bir sipariş seçin.');
+   const r=await api<{id:number}>(`/export-files?company=${company}`,{method:'POST',body:JSON.stringify({customerId,currency,title,saleIds:mode==='ORDER'?saleIds:[],quoteId:mode==='QUOTE'?Number(params.get('quoteId')):null,quoteRevision:mode==='QUOTE'?Number(params.get('quoteRevision')):null})});
+   guard.allowLeave();nav(`/ihracat-dosyalari/${r.id}${mode==='ORDER'?'':'/belge-yeni?type=PROFORMA&'}${mode==='ORDER'?'?':''}company=${company}`);
+  }catch(e){setMessage((e as Error).message);}finally{saving.current=false;setBusy(false);}
+ }
+ if(!user||user.responsibilityScope==='SPARE_PART'||!['ADMIN','SALES'].includes(user.role))return <p className="info-note">İhracat takip kaydı hazırlama yetkiniz yok.</p>;
+ return <><header className="export-page-head"><div><span className="eyebrow">İHRACAT İŞİNİ SİSTEMDE TAKİP ET</span><h1>Yeni ihracat takip kaydı</h1><p>Bu kayıt, aynı müşterinin proforma, commercial invoice ve packing list belgelerini bir arada tutar.</p></div><NavLink className="mini-btn" to="/ihracat-dosyalari">Takip kayıtlarına dön</NavLink></header>
+ <section className="panel export-start-guide"><h2>Bilgisayardan dosya seçmeyeceksiniz</h2><p>“İhracat dosyası”, sistemin içinde açtığınız <b>ihracat takip kaydıdır</b>. Buraya Word veya PDF yüklemiyorsunuz. Alıcıyı ve şirketi seçip bir kayıt açıyorsunuz; proforma, commercial invoice ve packing list belgelerini bu kayıttan hazırlayıp PDF olarak indiriyorsunuz.</p><p><b>Teklif şart değil.</b> Proforma için sipariş de gerekmez. Commercial invoice için sistemde kayıtlı sipariş; packing list için o siparişe ait sevkiyat gerekir.</p></section>
+ <form onSubmit={save} onChange={guard.markDirty} className="panel pad"><fieldset disabled={busy}>
+ <h2>1. Bu belgeleri hangi şirket düzenleyecek?</h2><label className="field">Belgeyi düzenleyen şirket<select aria-label="Belgeyi düzenleyen şirket" required value={company} disabled={['CELMAK','CELPA'].includes(params.get('company')||'')&&(!!params.get('quoteId')||!!params.get('saleId'))} onChange={e=>{setCompany(e.target.value as Company);setSales([]);setMessage('');}}><option value="">Şirket seçin</option>{Object.entries(companies).map(([id,c])=><option key={id} value={id}>{c.name}</option>)}</select></label><p>Şirketi <b>bu formdan</b> seçin. ÇELMAK ve ÇELPA’nın belgeleri, banka ve finansal kayıtları ayrıdır. Teklif veya siparişten geldiyseniz kaynak kaydın şirketi korunur.</p>
+ <h2>2. Ne yapmak istiyorsunuz?</h2>{mode==='QUOTE'?<p className="info-note">Mevcut teklifin R{params.get('quoteRevision')} sürümünden proforma hazırlıyorsunuz. Teklif siparişe otomatik dönüşmez; müşteri kabul ederse tekliften ayrıca sipariş hazırlarsınız.</p>:<div className="export-start-choices"><label className={'export-start-choice '+(mode==='DIRECT'?'selected':'')}><input type="radio" name="exportStart" checked={mode==='DIRECT'} onChange={()=>{setMode('DIRECT');setSales([]);}}/><b>Teklifsiz proforma hazırlayacağım</b><span>Teklif veya sipariş seçmeyin. Sonraki ekranda ürünleri katalogdan ekleyip fiyat ve miktar girin.</span></label><label className={'export-start-choice '+(mode==='ORDER'?'selected':'')}><input type="radio" name="exportStart" checked={mode==='ORDER'} onChange={()=>setMode('ORDER')}/><b>Sistemde siparişim var</b><span>Alıcıyı seçtikten sonra mevcut SAT numaralı siparişleri aşağıdaki listeden işaretleyin.</span></label><div className="export-start-choice"><b>Mevcut tekliften devam edeceğim</b><span>Teklifler ekranından ilgili teklifi açın. Proforma hazırlama veya müşteri kabulünden sonra sipariş hazırlama düğmesini kullanın.</span><NavLink className="mini-btn" to={company?`/teklifler?company=${company}&market=FOREIGN`:'/teklifler?market=FOREIGN'}>Teklifleri aç →</NavLink></div></div>}
+ <h2>3. Alıcıyı ve takip adını yazın</h2><div className="form-grid"><label className="field">Takip kaydının adı<input required maxLength={200} value={title} onChange={e=>setTitle(e.target.value)} placeholder="Örn: AGRIBAU - Ocak gönderisi"/><small>Yalnızca sistemde bu işi kolay bulmak için verdiğiniz addır; bilgisayardaki dosya adı değildir.</small></label><label className="field">Yurt dışı alıcı<select required disabled={!company||!!params.get('quoteId')} value={customerId||''} onChange={e=>{setCustomer(Number(e.target.value));setSales([]);}}><option value="">{company?'Alıcı seçin':'Önce şirketi seçin'}</option>{(buyers.data||[]).filter(c=>c.isForeign&&c.active!==0).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label><label className="field">Para birimi<select disabled={!!params.get('quoteId')} value={currency} onChange={e=>{setCurrency(e.target.value);setSales([]);}}>{['EUR','USD','TRY'].map(c=><option key={c}>{c}</option>)}</select></label></div>
+ <ListLoadStatus loading={buyers.loading||sales.loading} error={buyers.error||sales.error} onRetry={()=>{buyers.reload();sales.reload();}}/>
+ {mode==='ORDER'&&<section><h2>4. Sistemdeki mevcut siparişleri seçin</h2><p>Burada bilgisayarınızdan dosya seçmezsiniz. Daha önce kaydettiğiniz, aynı şirket / alıcı / para birimindeki kesinleşmiş siparişler listelenir. Bu seçim yeni sipariş veya ikinci bir cari borcu oluşturmaz.</p>{eligible.map(s=><label key={s.id} className="export-check"><input type="checkbox" checked={saleIds.includes(s.id)} onChange={e=>setSales(ids=>e.target.checked?[...ids,s.id]:ids.filter(id=>id!==s.id))}/>{s.number} · {money(s.grandTotal,s.currency)} <NavLink to={`/satislar/${s.id}?company=${company}`}>Siparişi incele →</NavLink></label>)}{!eligible.length&&!sales.loading&&!sales.error&&<p className="info-note">{!company?'Önce şirketi seçin.':!customerId?'Alıcıyı seçince uygun siparişler burada görünecek.':'Uygun sipariş bulunamadı. Şirketi, alıcıyı, para birimini ve sipariş durumunu kontrol edin.'} <NavLink to={company?`/satislar?market=FOREIGN&company=${company}`:'/satislar?market=FOREIGN'}>Yurt dışı siparişleri aç</NavLink></p>}</section>}
+ <p className="info-note">{mode==='ORDER'?'Kaydı açınca seçtiğiniz siparişleri ve sıradaki belge adımını göreceksiniz.':'Kaydı açınca doğrudan Proforma hazırlama ekranına geçeceksiniz. Ürünleri seçip taslağı kaydedeceksiniz.'}</p>
+ <button className="primary-btn" disabled={!company||!customerId||!title.trim()||mode==='ORDER'&&!saleIds.length||busy||buyers.loading||sales.loading||!!buyers.error||!!sales.error}>{busy?'Hazırlanıyor…':mode==='ORDER'?'Takip kaydını aç ve devam et':'Takip kaydını aç ve proforma hazırla'}</button></fieldset>{message&&<p className="error-box" role="alert">{message}</p>}</form><UnsavedChangesDialog guard={guard}/></>;
 }
 function FileDetail({ id, create }: { id: number; create: boolean }) {
   const r = useRemoteResource<ExportFileDetail>(`/export-files/${id}`),
@@ -245,12 +99,13 @@ function FileDetail({ id, create }: { id: number; create: boolean }) {
           </NavLink>{" "}
           · {d.file.currency}
         </div>
-        <NavLink to="/ihracat-dosyalari">Dosyalara dön</NavLink>
+        <NavLink to="/ihracat-dosyalari">Takip kayıtlarına dön</NavLink>
       </header>
       {d.file.canEdit&&<ExportFileTitleEditor file={d.file} onSaved={r.reload}/>}
+      <ExportJourney file={d.file} source={d}/>
       <ExportFileGuide source={d}/>
       <section className="panel pad" id="bagli-kayitlar">
-        <h2>Bağlı kayıtlar</h2>
+        <h2>Bu takip kaydındaki siparişler</h2>
         {d.sales.map((s) => (
           <p key={s.id}>
             <NavLink to={`/satislar/${s.id}`}>{s.number}</NavLink> ·{" "}
@@ -331,9 +186,11 @@ function AttachOrders({
     (s) =>
       s.currency === source.file.currency &&
       ["APPROVED", "COMPLETED"].includes(s.status) &&
-      !source.sales.some((x) => x.id === s.id),
+      !source.sales.some((x) => x.id === s.id) && s.canManage!==false,
   );
   async function attach() {
+    if(busy||r.loading||r.error||!ids.length)return;
+    setMessage("");
     setBusy(true);
     try {
       await api(`/export-files/${source.file.id}/orders`, {
@@ -351,17 +208,18 @@ function AttachOrders({
   return (
     <section className="panel pad" id="siparis-bagla">
       <details open={!source.sales.length}>
-        <summary>Dosyaya sipariş bağla</summary>
+        <summary>Bu takip kaydına mevcut sipariş ekle</summary>
         <p>
-          Bu işlem yeni sipariş oluşturmaz; mevcut siparişi bu belge dosyasına ekler. Aynı şirket, alıcı ve para birimindeki siparişler eklenebilir. Teklif
-          siparişe dönüştüğünde siparişi buradan bağlayın.
+          Sipariş bağlamak, daha önce oluşturduğunuz siparişi bu dosyaya seçerek eklemek demektir. Yeni sipariş veya ikinci bir borç oluşturmaz. Aynı şirket, alıcı ve para birimindeki siparişler eklenebilir. Teklif vermeden oluşturulan siparişi de buradan ekleyebilirsiniz. Teklifiniz varsa önce teklifte Bu tekliften sipariş hazırla ile SAT numaralı siparişi kaydedin; sonra buradan seçin.
         </p>
+        <ol><li>Aşağıdaki listeden ilgili SAT numaralı siparişin kutusunu işaretleyin.</li><li>Seçilen siparişleri bu kayda ekle düğmesine basın ve işlem onayını tamamlayın.</li><li>Üstte Kaynak satış kartında sipariş numarasını görün; ardından Ticari fatura hazırlaya geçin.</li></ol>
         <ListLoadStatus {...r} onRetry={r.reload} />
         {rows.map((s) => (
           <label className="export-check" key={s.id}>
             <input
               type="checkbox"
               checked={ids.includes(s.id)}
+              disabled={busy}
               onChange={(e) =>
                 setIds((ids) =>
                   e.target.checked
@@ -374,13 +232,14 @@ function AttachOrders({
             {s.orderKind === "MACHINE" ? "Ana mamul" : "Yedek parça"}
           </label>
         ))}
-        {!rows.length && <p>Bağlanacak başka uygun sipariş yok.</p>}
+        {!rows.length && !r.loading && !r.error && <p>Eklenebilecek uygun sipariş yok. Şirket, alıcı ve para birimi aynı olmalı; sipariş kesinleşmiş olmalıdır.</p>}
+        <p>Henüz sipariş oluşturmadıysanız: {source.file.quoteId?<NavLink to={`/teklifler/${source.file.quoteId}?revision=${source.file.quoteRevision}&company=${source.file.company}`}>Teklifi açıp sipariş hazırlayın</NavLink>:<NavLink to={`/satislar/yeni?customerId=${source.file.customerId}&company=${source.file.company}&market=FOREIGN`}>Yeni yurt dışı sipariş oluşturun</NavLink>}. Sonra bu kayda dönüp SAT numaralı siparişi seçin.</p>
         <button
           className="mini-btn"
-          disabled={busy || !ids.length}
+          disabled={busy || r.loading || !!r.error || !ids.length}
           onClick={() => void attach()}
         >
-          Seçilen siparişleri bağla
+          Seçilen siparişleri bu kayda ekle
         </button>
         {message && <p role="alert">{message}</p>}
       </details>
@@ -445,6 +304,15 @@ function Document({ id, print }: { id: number; print: boolean }) {
       (e) => e.action === "ISSUED" && e.revision === d.revision,
     ),
     editing = loc.pathname.endsWith("/revizyon");
+  async function refreshLayout(){
+    if(!r.data||busy)return;
+    setBusy(true);setMessage("");
+    try{
+      await api(`/export-documents/${id}/revisions`,{method:"POST",body:JSON.stringify({expectedRevision:r.data.document.currentRevision,payload:r.data.payload})});
+      nav(`/ihracat-belgeleri/${id}?company=${r.data.file.company}`);r.reload();
+      setMessage("Belge görünümü yeni taslak revizyona aktarıldı. Önceki sürüm korunuyor; önizlemeyi kontrol edin.");
+    }catch(e){setMessage((e as Error).message);}finally{setBusy(false);}
+  }
   async function action() {
     if (!confirm || !r.data) return;
     setBusy(true);
@@ -493,9 +361,10 @@ function Document({ id, print }: { id: number; print: boolean }) {
           </p>
         </div>
         <NavLink to={`/ihracat-dosyalari/${d.file.id}`}>
-          İhracat dosyasına dön
+          İhracat takip kaydına dön
         </NavLink>
       </header>
+      {!print&&source.data&&<ExportJourney file={source.data.file} source={source.data} focus={d.payload.type}/>}
       <section className="panel pad no-print">
         <div className="button-row">
           <label>
@@ -542,6 +411,7 @@ function Document({ id, print }: { id: number; print: boolean }) {
           Revizyonlar önceki belgeyi değiştirmez.
         </p>
       </section>
+      {!print&&!d.html.includes(`data-export-template="${exportTemplateVersion(d.payload.type)}"`)&&d.revision===d.document.currentRevision&&d.document.status!=="CANCELLED"&&<section className="panel pad no-print"><h2>{d.previewUpdated?"Taslak güncel şablonla gösteriliyor":"Gönderdiğiniz belge şablonunun görünümüne geçin"}</h2><p>{d.previewUpdated?"Aşağıdaki önizleme ve PDF güncel logolu şablonu kullanıyor. Kaydedilmiş eski görünüm ve bilgiler korunuyor. Kesinleştirirken bu görünüm otomatik yeni sürüme kaydedilir. Önceden kaydetmek için aşağıdaki düğmeyi kullanabilirsiniz.":"Bu kayıt önceki genel tasarımla hazırlanmış."} Şablon görünümünü güncellemek, mevcut bilgileri değiştirmeden gönderdiğiniz örneklere uygun yeni bir taslak revizyon oluşturur. Önceki sürüm ve varsa kesinleştirilmiş kayıt korunur.</p>{d.canEdit&&<button type="button" className="primary-btn" disabled={busy} onClick={()=>void refreshLayout()}>{busy?"Hazırlanıyor…":"Şablon görünümünü güncelle"}</button>}</section>}
       {!print&&<section className="panel guided-read-next"><h2>{d.document.status==='CANCELLED'?'Bu belge iptal edilmiş':issued?'Bu sürüm kesinleştirilmiş':'Bu belge taslak — kontrol edip devam edin'}</h2><p>{d.document.status==='CANCELLED'?'Geçmiş belgeyi inceleyebilirsiniz; bu belge yeniden kesinleştirilemez.':issued?'PDF alabilirsiniz. Değişiklik gerekiyorsa yeni revizyon hazırlayın; bu sürüm korunur.':'Aşağıdaki önizlemeyi okuyun. Bilgi eksikse yeni revizyon hazırlayın. Bilgiler doğruysa belge işlemleri alanından bu sürümü kesinleştirin.'}</p>{d.canEdit&&d.document.status!=='CANCELLED'&&d.revision===d.document.currentRevision&&<a className="mini-btn" href="#belge-islemleri">Belge işlemlerine git →</a>}{!d.canEdit&&<p>Bu kayıtta görüntüleme yetkiniz var; düzenleme ve kesinleştirme dosyanın yetkili sorumlusuna aittir.</p>}</section>}
       {!print&&<details className="panel export-help-toggle"><summary>Taslak, kesinleştirme ve revizyon ne anlama geliyor?</summary><ExportDocumentHelp/></details>}
       {!print&&d.document.status!=="CANCELLED"&&<ExportDocumentChecklist payload={d.payload} currency={d.file.currency} readOnly={!d.canEdit} editPath={d.canEdit?`/ihracat-belgeleri/${id}/revizyon?company=${d.file.company}`:undefined}/>}
@@ -552,11 +422,11 @@ function Document({ id, print }: { id: number; print: boolean }) {
         sandbox="allow-same-origin allow-modals"
         srcDoc={
           !issued || d.document.status === "CANCELLED"
-            ? d.html.replace(
+            ? (d.previewHtml||d.html).replace(
                 "</body>",
                 `<div style="position:fixed;top:45%;left:20%;font-size:80px;opacity:.15;transform:rotate(-25deg)">${d.document.status === "CANCELLED" ? "CANCELLED" : "DRAFT"}</div></body>`,
               )
-            : d.html
+            : (d.previewHtml||d.html)
         }
       />
       {d.canEdit &&
@@ -681,6 +551,14 @@ function DocumentEditor({
     guard.markDirty();
     setP((p) => ({ ...p, ...changes }));
   };
+  async function refreshIssuer(){
+    if(busy||saving.current)return;
+    setBusy(true);setMessage('');
+    try{
+      const latest=await api<{profile:ExportFileDetail['profile']}>(`/export-settings?company=${source.file.company}`);
+      patch({issuer:structuredClone(latest.profile.data),bankId:''});
+    }catch(e){setMessage((e as Error).message);}finally{setBusy(false);}
+  }
   const patchLine = (key: string, changes: Partial<ExportLine>) => {
     guard.markDirty();
     setP((p) => ({
@@ -739,9 +617,10 @@ function DocumentEditor({
           </p>
         </div>
         <NavLink to={`/ihracat-dosyalari/${source.file.id}`}>
-          Dosyaya dön
+          Takip kaydına dön
         </NavLink>
       </header>
+      <ExportJourney file={source.file} source={source} focus={type} compact/>
       <section className="panel export-editor-intro"><h2>{type==='PROFORMA'?'Proforma: satış koşullarını gösteren ön belge':type==='INVOICE'?'Commercial invoice: kesin satış bilgilerinin belgesi':'Packing list: gönderinin paket ve ağırlık listesi'}</h2><p>{type==='PACKING'?'Sevkiyatı seçin, ürünleri kontrol edin, gerçek paketleri girin. Kap adedi ürün adedi değildir.':'Kaynak ürünleri, fiyatı ve teslim koşullarını kontrol edin. Taslak kaydettiğinizde önizlemeyi açacağız.'} Eksik bilgileri sonra tamamlayabilirsiniz; resmî e-belge gönderimi yapılmaz.</p></section>
       <FormSteps steps={[{id:'belge-temel',label:'Tarih ve teslim'},{id:'belge-firma',label:'Şirket ve alıcı'},{id:type==='PACKING'?'belge-sevkiyatlar':'belge-urunler',label:type==='PACKING'?'Sevkiyat ve ürün':'Ürün ve fiyat'},{id:type==='PACKING'?'belge-paketler':'belge-odeme',label:type==='PACKING'?'Paketler':'Ödeme'},{id:'belge-kontrol',label:'Kontrol ve kaydet'}]}/>
       <ExportLiveSummary payload={p} currency={source.file.currency}/>
@@ -780,20 +659,16 @@ function DocumentEditor({
               />
             </label>
           </GuidedSection>
-          <GuidedSection id="belge-firma" title="2. Düzenleyen şirket ve banka" summary={p.issuer.legalName+(p.issuer.confirmed?' · Teyit edilmiş':' · Teyit bekliyor')} defaultOpen={!p.issuer.confirmed} description="Firma kartından gelen bilgiler hazır gelir. Bu belgedeki düzeltmeler ana firma kaydını değiştirmez.">
+          <GuidedSection id="belge-firma" title={p.template.showBank?"2. Düzenleyen şirket ve banka":"2. Düzenleyen şirket"} summary={p.issuer.legalName+(p.issuer.confirmed?' · Teyit edilmiş':' · Teyit bekliyor')} defaultOpen={!p.issuer.confirmed} description="Firma kartından gelen bilgiler hazır gelir. Bu belgedeki düzeltmeler ana firma kaydını değiştirmez.">
             <p className="info-note">
               Bu belgedeki değişiklikler firma kartını değiştirmez.{" "}
-              <NavLink to="/ihracat-ayarlar">Firma ve banka ayarları</NavLink>
+              <NavLink to="/ihracat-ayarlar">{p.template.showBank?'Firma ve banka ayarları':'Firma ayarları'}</NavLink>
             </p>
             <button
               type="button"
               className="mini-btn"
-              onClick={() =>
-                patch({
-                  issuer: structuredClone(source.profile.data),
-                  bankId: "",
-                })
-              }
+              onClick={()=>void refreshIssuer()}
+              disabled={busy}
             >
               Güncel firma bilgilerini al
             </button>
@@ -838,23 +713,13 @@ function DocumentEditor({
               />{" "}
               Düzenleyen şirket bilgilerini teyit ettim
             </label>
-            <label className="field">
+            {p.template.showBank ? <><label className="field">
               Banka hesabı
-              <select
-                value={p.bankId}
-                onChange={(e) => patch({ bankId: e.target.value })}
-              >
-                <option value="">Seçin</option>
-                {p.issuer.banks
-                  .filter((b) => b.currency === source.file.currency)
-                  .map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.bank} · {b.currency} · {b.iban}{" "}
-                      {b.confirmed ? "" : "(teyit bekliyor)"}
-                    </option>
-                  ))}
+              <select value={p.bankId} disabled={!p.issuer.banks.some(b=>b.currency===source.file.currency)} onChange={e=>patch({bankId:e.target.value})}>
+                <option value="">{p.issuer.banks.some(b=>b.currency===source.file.currency)?'Banka hesabı seçin':`${source.file.currency} hesabı henüz eklenmemiş`}</option>
+                {p.issuer.banks.filter(b=>b.currency===source.file.currency).map(b=><option key={b.id} value={b.id}>{b.bank} · {b.currency} · {b.iban} {b.confirmed?'':'(teyit bekliyor)'}</option>)}
               </select>
-            </label>
+            </label>{!p.issuer.banks.some(b=>b.currency===source.file.currency)&&<p className="info-note">Bu şirket için {source.file.currency} banka hesabı bulunmuyor. <NavLink to="/ihracat-ayarlar">Firma ve banka ayarlarından hesabı ekleyin</NavLink>, sonra bu ekrandaki Güncel firma bilgilerini al düğmesine basın. Taslağı banka seçmeden kaydedebilirsiniz; banka bilgisi gösterilecek belgeyi kesinleştirirken teyitli hesap gerekir.</p>}</> : type==='PACKING'&&<p className="info-note">Paketleme listesi için banka hesabı seçmeniz gerekmez. İhtiyaç varsa Görünüm ve ek notlar bölümünden banka bilgilerini göstermeyi açabilirsiniz.</p>}
           </GuidedSection>
           <GuidedSection id="belge-alici" title="3. Alıcı bilgilerini kontrol edin" summary={p.buyer.name||'Alıcı bilgileri eksik'} defaultOpen={!p.buyer.address} description="Alıcı bilgileri cari kartından gelir. Belgedeki adres veya teslim alıcı farklıysa burada düzenleyebilirsiniz.">
             <div className="form-grid">
@@ -924,12 +789,13 @@ function DocumentEditor({
               )}
             </GuidedSection>
           )}
-          <GuidedSection id="belge-urunler" title="Ürün, miktar ve açıklamaları kontrol edin" summary={p.items.length+' kalem · '+(type==='PACKING'?'Gerçek gönderi miktarları':'Fiyatlar '+source.file.currency)} defaultOpen={true} description="Kaynak teklif veya sipariş ürünleri hazır gelir. Bu sayfada yalnızca belgeye özel değişiklik yaparsınız; siparişiniz değişmez.">
+          <GuidedSection id="belge-urunler" title="Ürün, miktar ve açıklamaları kontrol edin" summary={p.items.length+' kalem · '+(type==='PACKING'?'Gerçek gönderi miktarları':'Fiyatlar '+source.file.currency)} defaultOpen={true} description="Kaynak teklif veya sipariş ürünleri hazır gelir. Proformaya katalogdan doğrudan ürün de ekleyebilirsiniz. Değişiklikler yalnızca bu belgeye kaydedilir.">
             <p className="info-note">
               Fiyat, açıklama, HS ve ağırlık burada belgeye özel düzenlenir.
               Sipariş ve ürün kartı değişmez. Brüt kg birim referansıdır; toplam
               paket brüt kg ayrıca girilir.
             </p>
+            {type==='PROFORMA'&&<ProformaCatalogPicker fileId={source.file.id} selected={p.items.map(i=>i.productId)} onAdd={item=>patch({items:[...p.items,item]})}/>}
             <div className="guided-document-lines">{p.items.map(i=><ExportLineEditor key={i.key} line={i} type={type} currency={source.file.currency} onChange={value=>patchLine(i.key,value)} onRemove={()=>patch({items:p.items.filter(x=>x.key!==i.key),packages:p.packages.map(g=>({...g,contents:g.contents.filter(item=>item.lineKey!==i.key)})),packingConfirmed:false})}/>)}</div>
             {available
               .filter((i) => !p.items.some((x) => x.key === i.key))
@@ -1217,4 +1083,11 @@ function DocumentEditor({
       <UnsavedChangesDialog guard={guard} />
     </>
   );
+}
+
+function ProformaCatalogPicker({fileId,selected,onAdd}:{fileId:number;selected:number[];onAdd:(item:ExportLine)=>void}){
+ const products=useRemoteResource<Product[]>('/products'),[search,setSearch]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
+ const matches=(products.data||[]).filter(p=>!selected.includes(p.id)&&[p.code,p.name,p.manufacturerModel].join(' ').toLocaleLowerCase('tr-TR').includes(search.toLocaleLowerCase('tr-TR'))).slice(0,8);
+ async function add(id:number){setBusy(true);setError('');try{onAdd(await api<ExportLine>(`/export-files/${fileId}/catalog/${id}`));}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
+ return <section className="guided-extra"><h3>Katalogdan proformaya ürün ekle</h3><p>Teklif veya sipariş gerekmez. Fiyatı ve miktarı siz girin; teknik bilgiler ürün kartından gelir.</p><label className="field">Ürün / model / kod ara<input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Örn: FM 400"/></label><ListLoadStatus {...products} onRetry={products.reload}/><div className="guided-product-picker">{matches.map(p=><button type="button" className="guided-picker-card" disabled={busy} key={p.id} onClick={()=>add(p.id)}><b>{p.manufacturerModel||p.code}</b><span>{p.name}</span><small>Proformaya ekle +</small></button>)}</div>{error&&<p role="alert" className="error-box">{error}</p>}</section>;
 }

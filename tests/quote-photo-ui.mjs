@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import {build} from 'esbuild';import {Module} from 'node:module';import {resolve} from 'node:path';import {createElement} from 'react';import {renderToStaticMarkup} from 'react-dom/server';
+const result=await build({entryPoints:['src/QuotePhotoPicker.tsx'],bundle:true,write:false,format:'cjs',platform:'node',jsx:'automatic',external:['react','react-dom'],define:{'import.meta.env':'{}'},plugins:[{name:'photo-fixtures',setup(b){b.onLoad({filter:/useRemoteResource\.ts$/},()=>({contents:'export function useRemoteResource(){return {data:globalThis.__quotePhotos,error:"",loading:false,reload(){}}}',loader:'ts'}));}}]});
+const compiled=new Module(resolve('tests/quote-photo-ui.cjs'));compiled.filename=resolve('tests/quote-photo-ui.cjs');compiled.paths=Module._nodeModulePaths(process.cwd());compiled._compile(result.outputFiles[0].text,compiled.filename);
+const primary={id:1,caption:'Primary photo',url:'/api/product-images/1',primary:1},alternate={id:2,caption:'Alternate photo',url:'/api/product-images/2',primary:0};
+globalThis.__quotePhotos={photos:[primary,alternate]};
+const render=(value,savedPhotos)=>renderToStaticMarkup(createElement(compiled.exports.QuotePhotoPicker,{productId:18,value,savedPhotos,onChange(){}}));
+assert.ok(render(undefined).includes('src="/api/product-images/1"'));assert.ok(render(2).includes('src="/api/product-images/2"'));assert.ok(!render(null).includes('<img'));assert.ok(render(2).includes('Bu üründe görsel kullanma'));
+globalThis.__quotePhotos={photos:[primary]};assert.ok(render(2,[alternate]).includes('src="/api/product-images/2"'));
+globalThis.__quotePhotos={photos:[]};assert.ok(render(undefined).includes('Bu üründe kayıtlı görsel yok.'));delete globalThis.__quotePhotos;
+console.log('PASS quote photo picker: default image, explicit selection, no photo, archived selection and empty catalog guidance.');

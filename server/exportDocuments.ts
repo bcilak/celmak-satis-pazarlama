@@ -13,7 +13,9 @@ import {
 import { renderExportDocument, documentTotals } from "./exportRendering.ts";
 import {
   defaultTemplate,
+  exportTemplateVersion,
   type ExportFile,
+  type ExportDocumentSummary,
   type ExportLine,
   type ExportPayload,
 } from "../src/exportTypes.ts";
@@ -25,7 +27,11 @@ const fileSQL = `SELECT f.id,f.number,f.company,f.customer_id customerId,c.name 
  (SELECT COUNT(*) FROM export_file_sales fs WHERE fs.file_id=f.id) saleCount,
  (SELECT GROUP_CONCAT(s.number,', ') FROM export_file_sales fs JOIN sales s ON s.id=fs.sale_id WHERE fs.file_id=f.id) saleNumbers,
  (SELECT number FROM quotes q WHERE q.id=f.quote_id) quoteNumber,
+ (SELECT status FROM quote_events e WHERE e.quote_id=f.quote_id AND e.revision=f.quote_revision ORDER BY e.id DESC LIMIT 1) quoteStatus,
+ (SELECT COUNT(*) FROM shipments sh JOIN export_file_sales fs ON fs.sale_id=sh.sale_id WHERE fs.file_id=f.id AND sh.status='DELIVERED') deliveredCount,
  (SELECT COUNT(*) FROM shipments sh JOIN export_file_sales fs ON fs.sale_id=sh.sale_id WHERE fs.file_id=f.id AND sh.status<>'CANCELLED') shipmentCount,
+ (SELECT json_group_array(sh.id) FROM shipments sh JOIN export_file_sales fs ON fs.sale_id=sh.sale_id WHERE fs.file_id=f.id AND sh.status<>'CANCELLED') activeShipmentIdsJson,
+ (SELECT json_group_array(json_object('saleItemId',si.id,'quantity',MAX(0,si.quantity-COALESCE((SELECT SUM(ri.quantity) FROM sale_return_items ri WHERE ri.sale_item_id=si.id),0)))) FROM sale_items si JOIN export_file_sales fs ON fs.sale_id=si.sale_id JOIN sales sx ON sx.id=si.sale_id WHERE fs.file_id=f.id AND sx.status IN ('APPROVED','COMPLETED')) invoiceSourceItemsJson,
  (SELECT COUNT(*) FROM export_documents d WHERE d.file_id=f.id AND d.status<>'CANCELLED') documentCount,
  (SELECT COUNT(*) FROM export_documents d WHERE d.file_id=f.id AND d.status<>'CANCELLED' AND d.current_revision<>COALESCE(d.issued_revision,0)) draftCount,
  (SELECT COUNT(*) FROM export_documents d WHERE d.file_id=f.id AND d.status='ISSUED' AND d.current_revision=d.issued_revision) issuedCount,
@@ -188,11 +194,20 @@ function sources(f: ExportFile) {
   };
 }
 const docs = (fileId: number) =>
-  db
+  (db
     .prepare(
-      "SELECT id,file_id fileId,type,number,current_revision currentRevision,issued_revision issuedRevision,status,updated_at updatedAt FROM export_documents WHERE file_id=? ORDER BY id DESC",
+      `SELECT d.id,d.file_id fileId,d.type,d.number,d.current_revision currentRevision,d.issued_revision issuedRevision,d.status,d.updated_at updatedAt,
+      (SELECT json_extract(r.payload_json,'$.shipmentIds') FROM export_document_revisions r WHERE r.document_id=d.id AND r.revision=d.issued_revision AND json_valid(r.payload_json)) issuedShipmentIdsJson,
+      (SELECT json_extract(r.payload_json,'$.items') FROM export_document_revisions r WHERE r.document_id=d.id AND r.revision=d.issued_revision AND json_valid(r.payload_json)) issuedItemsJson
+      FROM export_documents d WHERE d.file_id=? ORDER BY d.id DESC`,
     )
-    .all(fileId);
+    .all(fileId) as unknown as (ExportDocumentSummary & {issuedShipmentIdsJson:string|null;issuedItemsJson:string|null})[]).map(({issuedShipmentIdsJson,issuedItemsJson,...doc})=>({...doc,issuedShipmentIds:JSON.parse(String(issuedShipmentIdsJson||'[]')) as number[],issuedItems:(JSON.parse(String(issuedItemsJson||'[]')) as ExportLine[]).filter(i=>i.saleItemId!==null&&i.quantity!==null).map(i=>({saleItemId:i.saleItemId!,quantity:i.quantity!}))}));
+function catalogLine(id:number):ExportLine|null {
+ const p=db.prepare("SELECT id,code,name,unit,part_category FROM products WHERE id=? AND active=1 AND is_custom=0").get(id);
+ if(!p)return null;
+ const t=technicalOf(id);
+ return {key:'C'+id,productId:id,saleItemId:null,shipmentItemId:null,code:String(p.code),name:String(p.name),description:t.englishName||String(p.name),unit:String(p.unit),kind:String(p.part_category),quantity:null,available:0,unitPrice:null,netKg:t.netKg,grossKg:t.grossKg,hsCode:t.hsCode,serials:[],photos:photosOf(id)};
+}
 function validate(
   p: ExportPayload,
   f: ExportFile,
@@ -222,7 +237,7 @@ function validate(
     throw new Error("Sevkiyat seçimi bu dosyaya ait olmalı.");
   let changed = false;
   for (const i of p.items) {
-    const base = source.find((x) => x.key === i.key);
+    const base = source.find((x) => x.key === i.key) || (p.type==='PROFORMA' && i.key==='C'+i.productId ? catalogLine(i.productId) : null);
     if (
       !base ||
       base.productId !== i.productId ||
@@ -254,7 +269,7 @@ function validate(
         throw new Error("Görsel seçilen ürüne ait değil.");
     const previous = old?.items.find((x) => x.key === i.key) || base;
     if (
-      ["unitPrice", "netKg", "grossKg", "hsCode", "description"].some(
+      ["unitPrice", "netKg", "grossKg", "hsCode", "description"].filter(k=>k!=="unitPrice" || !i.key.startsWith("C") || !!old?.items.some(x=>x.key===i.key)).some(
         (k) => i[k as keyof ExportLine] !== previous[k as keyof ExportLine],
       )
     )
@@ -461,7 +476,7 @@ export function registerExportDocuments(app: Express) {
           .all() as unknown as ExportFile[]
       )
         .filter((f) => visible(req, f))
-        .map((f) => ({ ...f, canEdit: !!writable(req, f) })),
+        .map((f) => ({ ...f, activeShipmentIds:JSON.parse(String((f as ExportFile & {activeShipmentIdsJson?:string}).activeShipmentIdsJson||'[]')) as number[], invoiceSourceItems:JSON.parse(String((f as ExportFile & {invoiceSourceItemsJson?:string}).invoiceSourceItemsJson||'[]')) as {saleItemId:number;quantity:number}[], progressDocuments:docs(f.id), canEdit: !!writable(req, f) })),
     ),
   );
   app.post("/api/export-files", (req, res) => {
@@ -486,10 +501,6 @@ export function registerExportDocuments(app: Express) {
     )
       return res.status(403).json({ message: "Dosya hazırlama yetkiniz yok." });
     const v = p.data;
-    if (!v.saleIds.length && !v.quoteId)
-      return res
-        .status(400)
-        .json({ message: "En az bir onaylı sipariş veya teklif seçin." });
     if (
       !db
         .prepare(
@@ -632,6 +643,13 @@ export function registerExportDocuments(app: Express) {
       res.status(409).json({ message: (e as Error).message });
     }
   });
+  app.get('/api/export-files/:id/catalog/:productId',(req,res)=>{
+ const f=fileOf(req,Number(req.params.id));
+ if(!f||!f.canEdit)return res.status(404).json({message:'Dosya bulunamadı veya düzenleme yetkiniz yok.'});
+ const item=catalogLine(Number(req.params.productId));
+ if(!item)return res.status(404).json({message:'Aktif katalog ürünü bulunamadı.'});
+ res.json(item);
+ });
   app.get("/api/export-files/:id", (req, res) => {
     const f = fileOf(req, Number(req.params.id));
     if (!f)
@@ -773,12 +791,17 @@ export function registerExportDocuments(app: Express) {
       .get(d.id, revision);
     if (!r)
       return res.status(404).json({ message: "Belge sürümü bulunamadı." });
+    const payload=JSON.parse(String(r.payload_json)) as ExportPayload;
+    const isIssued=!!db.prepare("SELECT id FROM export_document_events WHERE document_id=? AND revision=? AND action='ISSUED'").get(d.id,revision);
+    const previewUpdated=revision===d.current_revision && d.status!=='CANCELLED' && !isIssued && !String(r.html).includes(`data-export-template="${exportTemplateVersion(payload.type)}"`);
     res.json({
       document: docs(f.id).find((x) => x.id === d.id),
       file: f,
       revision,
       payload: JSON.parse(String(r.payload_json)),
       html: r.html,
+      previewUpdated,
+      previewHtml:previewUpdated?renderExportDocument(payload,f,revision):undefined,
       canEdit: !!writable(req, f),
       revisions: db
         .prepare(
@@ -837,6 +860,16 @@ export function registerExportDocuments(app: Express) {
               ),
             ) as ExportPayload;
             validate(v, f, v, true, Number(d.id));
+            const saved=db.prepare('SELECT html,payload_json FROM export_document_revisions WHERE document_id=? AND revision=?').get(d.id,d.current_revision)!;
+            if(!String(saved.html).includes(`data-export-template="${exportTemplateVersion(v.type)}"`)){
+              const previousRevision=Number(d.current_revision),next=previousRevision+1;
+              db.prepare('INSERT INTO export_document_revisions(document_id,revision,payload_json,html,created_by) VALUES (?,?,?,?,?)').run(d.id,next,String(saved.payload_json),renderExportDocument(v,f,next),req.user.id);
+              db.prepare('UPDATE export_documents SET current_revision=? WHERE id=?').run(next,d.id);
+              db.prepare("INSERT INTO export_document_events(document_id,revision,action,actor_id,note) VALUES (?,?,'DRAFT_SAVED',?,?)").run(d.id,next,req.user.id,'Şablon görünümü güncellendi; belge bilgileri değişmedi.');
+              audit(req.user.id,'EXPORT_DOCUMENT_LAYOUT_UPDATED','export_document',Number(d.id),{revision:previousRevision},{revision:next,template:exportTemplateVersion(v.type)},req.ip,req.correlationId);
+              d.current_revision=next;
+            }
+
             db.prepare(
               "DELETE FROM export_allocations WHERE document_id=?",
             ).run(d.id);

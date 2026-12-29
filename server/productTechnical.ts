@@ -149,6 +149,7 @@ export function registerProductTechnical(app: Express) {
         .json({
           message: "Ürün kartı başka bir işlemde değişti. Ekranı yenileyin.",
         });
+    const before={...p,technical:technicalOf(Number(p.id))};
     transaction(() => {
       db.prepare(
         "UPDATE products SET unit=?,technical_json=?,technical_version=technical_version+1 WHERE id=?",
@@ -158,7 +159,7 @@ export function registerProductTechnical(app: Express) {
         "PRODUCT_TECHNICAL_UPDATED",
         "product",
         Number(p.id),
-        p,
+        before,
         input.data,
         req.ip,
         req.correlationId,

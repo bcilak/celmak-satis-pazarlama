@@ -2030,6 +2030,9 @@ app.get("/api/products", (_req, res) => {
     vat_rate vatRate, stock_quantity stockQuantity, part_category partCategory, inventory_source inventorySource,
     external_id externalId, product_group productGroup, product_subgroup productSubgroup, manufacturer_model manufacturerModel,
     manual_price manualPrice, stock_tracking stockTracking,export_config_only exportConfigOnly,
+    CASE WHEN json_valid(technical_json) THEN json_extract(technical_json,'$.hsCode') END technicalHsCode,
+    CASE WHEN json_valid(technical_json) THEN json_extract(technical_json,'$.netKg') END technicalNetKg,
+    CASE WHEN json_valid(technical_json) THEN json_extract(technical_json,'$.grossKg') END technicalGrossKg,
     (SELECT GROUP_CONCAT(DISTINCT e.model) FROM part_catalog_entries e WHERE e.product_id=products.id) catalogModels,
     (SELECT json_group_array(json_object('dealer',e.dealer_price,'retail',e.retail_price,'source',e.source,'page',e.page,'warning',e.warning)) FROM part_catalog_entries e WHERE e.product_id=products.id) catalogReferences
     FROM products WHERE active=1 AND is_custom=0 ${marketAccessOf(_req.user)==='DOMESTIC'?'AND export_config_only=0':''} ORDER BY CASE WHEN product_group IS NULL THEN 1 ELSE 0 END, product_group, name`,
@@ -2291,10 +2294,11 @@ app.get("/api/sales/:id/detail", (req,res)=>{
   sale.implicitPaymentAmount=Number((Number(db.prepare("SELECT COALESCE(SUM(credit-debit),0) n FROM account_transactions WHERE source_type IN ('CASH_SALE','CARD_SALE') AND source_id=?").get(id)?.n||0)/Number(sale.exchangeRate)).toFixed(2));
   sale.advanceAppliedTry=Number((Number(sale.advanceAmount)*Number(sale.exchangeRate)).toFixed(2));
   const approvalHistory=db.prepare(`SELECT a.id,a.status,a.reason,a.requested_at requestedAt,a.decided_at decidedAt,a.decided_by_name decidedBy,a.decided_by_email decidedByEmail,u.name assignedTo,CASE WHEN a.revision_request_id IS NULL THEN 'Sipariş' ELSE 'Revizyon' END kind FROM approvals a LEFT JOIN users u ON u.id=a.assigned_to WHERE a.entity_type='SALE' AND a.entity_id=? ORDER BY a.id DESC`).all(id);
-  const exportFiles=db.prepare('SELECT f.id,f.number,f.title FROM export_files f JOIN export_file_sales fs ON fs.file_id=f.id WHERE fs.sale_id=? AND f.company=current_company() ORDER BY f.id DESC').all(id);
+  const exportFiles=req.user.responsibilityScope==='SPARE_PART'?[]:db.prepare(`SELECT DISTINCT f.id,f.number,f.title,EXISTS(SELECT 1 FROM export_file_sales fs WHERE fs.file_id=f.id AND fs.sale_id=?) linkedToOrder FROM export_files f WHERE f.company=current_company() AND (EXISTS(SELECT 1 FROM export_file_sales fs WHERE fs.file_id=f.id AND fs.sale_id=?) OR (f.quote_id=? AND f.quote_revision=? AND f.customer_id=? AND f.currency=?)) ORDER BY f.id DESC`).all(id,id,Number(sale.sourceQuoteId||0),Number(sale.sourceQuoteRevision||0),sale.customerId,sale.currency);
+  const exportDocuments=exportFiles.length?db.prepare(`SELECT d.id,d.number,d.type,d.current_revision currentRevision,d.issued_revision issuedRevision,d.status,d.updated_at updatedAt,d.file_id fileId,f.title fileTitle FROM export_documents d JOIN export_files f ON f.id=d.file_id WHERE d.file_id IN (${exportFiles.map(()=>'?').join(',')}) AND f.company=current_company() ORDER BY d.id DESC`).all(...exportFiles.map(f=>f.id)):[];
   const conversion=db.prepare("SELECT new_value,actor_name actor,created_at createdAt FROM audit_logs WHERE entity_type='sale' AND entity_id=? AND action='SALE_FROM_QUOTE' AND record_company=current_company() ORDER BY id DESC LIMIT 1").get(String(id));
   const quoteConversion=conversion?{...JSON.parse(String(conversion.new_value)),actor:conversion.actor,createdAt:conversion.createdAt}:null;
-  res.json({sale,quoteConversion,paymentSummary:saleFinancialSummary(db,id),items,schedule,shipments,returns,amendments,revisionRequests,approvalHistory,exportFiles});
+  res.json({sale,quoteConversion,paymentSummary:saleFinancialSummary(db,id),items,schedule,shipments,returns,amendments,revisionRequests,approvalHistory,exportFiles,exportDocuments});
 });
 
 // Onaylı sipariş revizyonu (ör. 10 tamburlu yerine 8 tamburlu + 2 silaj).

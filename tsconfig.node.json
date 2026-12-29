@@ -9,5 +9,5 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["src/quoteOrder.ts", "src/quoteTypes.ts", "src/changePresentation.ts", "src/marketAccess.ts","src/trailerConfigurations.ts","vite.config.ts","eslint.config.js","server","src/exportTypes.ts","src/exportCalculations.ts","src/companies.ts","src/paymentAllocation.ts", "src/foreignPayments.ts","src/businessFilters.ts","src/foreignCustomers.ts","src/search.ts","src/csv.ts","src/customerFinance.ts","src/businessDate.ts","src/orderSorting.ts","src/recordLinks.ts","src/nameMatch.ts"]
+  "include": ["src/documentBranding.ts", "src/quoteOrder.ts", "src/quoteTypes.ts", "src/changePresentation.ts", "src/marketAccess.ts","src/trailerConfigurations.ts","vite.config.ts","eslint.config.js","server","src/exportTypes.ts","src/exportCalculations.ts","src/companies.ts","src/paymentAllocation.ts", "src/foreignPayments.ts","src/businessFilters.ts","src/foreignCustomers.ts","src/search.ts","src/csv.ts","src/customerFinance.ts","src/businessDate.ts","src/orderSorting.ts","src/recordLinks.ts","src/nameMatch.ts"]
 }

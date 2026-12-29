@@ -7,3 +7,12 @@ export function revealSectionLink(event:MouseEvent<HTMLElement>){
  let id:string;try{id=decodeURIComponent(url.hash.slice(1));}catch{return;}
  revealAncestors(document.getElementById(id));
 }
+
+/** Open folded sections, then bring a required field into view and start editing it. */
+export function focusFormField(id:string){
+ const field=document.getElementById(id);
+ if(!field)return;
+ revealAncestors(field);
+ field.scrollIntoView({block:'center',behavior:'smooth'});
+ field.focus({preventScroll:true});
+}

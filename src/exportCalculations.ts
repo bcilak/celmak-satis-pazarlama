@@ -18,6 +18,7 @@ export function documentTotals(p: ExportPayload) {
   const net = p.items.every((r) => r.netKg !== null && r.quantity !== null)
     ? p.items.reduce((s, r) => s + r.netKg! * r.quantity!, 0)
     : null;
+  const packageNet = p.packages.length && p.packages.every(g=>g.netKg!=null) ? p.packages.reduce((sum,g)=>sum+g.netKg!,0) : null;
   const gross =
     p.packages.length && p.packages.every((g) => g.grossKg !== null)
       ? p.packages.reduce((s, g) => s + g.grossKg!, 0)
@@ -32,6 +33,7 @@ export function documentTotals(p: ExportPayload) {
     grandTotal: round(subtotal + p.freight + p.insurance - p.discount),
     quantities,
     netKg: net,
+    packageNetKg: packageNet,
     grossKg: gross,
     packageCount: caps,
   };

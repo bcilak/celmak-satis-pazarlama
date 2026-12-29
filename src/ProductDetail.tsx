@@ -1,3 +1,7 @@
+import {foreignProductToolsAllowed} from './marketAccess';
+import {useNavigationUser} from './navigationUser';
+import {useEffect,useState} from 'react';
+import {useLocation} from 'react-router-dom';
 import {ProductTechnicalEditor} from './ProductTechnicalEditor';
 import {BusinessNavLink as NavLink} from "./BusinessFilterControls";
 import {PartReferencePrices} from "./SpareCatalogPicker";
@@ -7,14 +11,16 @@ import { ListLoadStatus } from "./ListLoadStatus";
 import { money, type Product } from "./types";
 
 export function ProductDetail() {
-  const { id } = useParams();
+  const { id } = useParams(),location=useLocation(),user=useNavigationUser(),technicalAllowed=foreignProductToolsAllowed(user,location.search),[notice,setNotice]=useState('');
   const { data, error, loading, reload } = useRemoteResource<Product>(
     `/products/${id}/detail`,
   );
+  useEffect(()=>{if(data&&location.hash==='#teknik-bilgiler')document.getElementById('teknik-bilgiler')?.scrollIntoView({block:'start'});},[data,location.hash]);
   if (!data)
     return <ListLoadStatus loading={loading} error={error} onRetry={reload} />;
   return (
     <>
+      {notice&&<p role="status" className="info-note">{notice}</p>}
       <header className="page-head">
         <div>
           <span className="eyebrow">ÜRÜN KARTI · {data.code}</span>
@@ -25,9 +31,9 @@ export function ProductDetail() {
               .join(" · ")}
           </p>
         </div>
-        <NavLink className="mini-btn" to={`/satislar?productId=${data.id}`}>
+        <div className="head-actions"><>{technicalAllowed&&<><NavLink className="mini-btn" to="/urunler?market=FOREIGN">Yurt dışı ürün kartları</NavLink><a className="primary-btn" href="#teknik-bilgiler">HS / kg bilgilerine git</a></>}</><NavLink className="mini-btn" to={`/satislar?productId=${data.id}`}>
           Bu ürünün siparişleri
-        </NavLink>
+        </NavLink></div>
       </header>
       <section className="panel product-detail">
         <dl>
@@ -57,7 +63,7 @@ export function ProductDetail() {
           açın.
         </p>
       </section>
-      <ProductTechnicalEditor id={data.id}/>
+      {technicalAllowed&&<ProductTechnicalEditor id={data.id} onSaved={()=>{setNotice('Ürün kartı güncellendi. Geçmiş teklif ve belgeler değişmedi.');reload();}}/>}
     </>
   );
 }

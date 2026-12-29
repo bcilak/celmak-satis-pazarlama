@@ -11,7 +11,7 @@ import {companies} from '../src/companies.ts';
 import {businessToday} from '../src/businessDate.ts';
 import {foreignTermsSchema} from './foreignPayments.ts';
 const schema=z.object({customerId:z.number().int().positive(),orderKind:z.enum(['MACHINE','SPARE_PART']),currency:z.enum(['TRY','EUR','USD']),exchangeRate:z.number().finite().positive(),validUntil:z.string().date(),contact:z.string().trim().max(160).default(''),deliveryType:z.string().trim().min(1).max(160),loadingPlace:z.string().trim().max(160).default(''),deliveryTime:z.string().trim().max(250).default(''),notes:z.string().trim().max(3000).default(''),foreignPaymentTerms:foreignTermsSchema,
- items:z.array(z.object({productId:z.number().int().positive(),description:z.string().trim().min(1).max(500),quantity:z.number().finite().positive().max(1e9).nullable(),unitPrice:z.number().finite().positive().max(1e11)})).min(1).max(100)});
+ items:z.array(z.object({productId:z.number().int().positive(),photoId:z.number().int().positive().nullable().optional(),description:z.string().trim().min(1).max(500),quantity:z.number().finite().positive().max(1e9).nullable(),unitPrice:z.number().finite().positive().max(1e11)})).min(1).max(100)});
 export type QuotePayload=z.infer<typeof schema>;
 function readable(req:Request,q:{owner_id:number;order_kind:string;is_foreign?:number}){return req.user.responsibilityScope!=='SPARE_PART'||q.order_kind==='SPARE_PART';}
 function writable(req:Request,q:{owner_id:number;order_kind:string}){return ['ADMIN','SALES'].includes(req.user.role)&&(req.user.role==='ADMIN'||q.owner_id===req.user.id)&&readable(req,q);}
@@ -32,6 +32,8 @@ export function completeQuote(req:Request,id:number,revision:number,saleId:numbe
  const changed=db.prepare("UPDATE quotes SET converted_sale_id=?,status='CONVERTED' WHERE id=? AND converted_sale_id IS NULL AND company=current_company()").run(saleId,id);
  if(!changed.changes)throw new Error('Teklif daha önce siparişe dönüştürülmüş.');
  db.prepare("INSERT INTO quote_events(quote_id,revision,status,actor_id,note) VALUES (?,?,'CONVERTED',?,?)").run(id,revision,req.user.id,('Sipariş: '+saleId+(details?.reason?' · '+details.reason:'')).slice(0,1000));
+ const linkedFiles=db.prepare("SELECT f.id FROM export_files f JOIN sales s ON s.id=? WHERE f.company=current_company() AND f.quote_id=? AND f.quote_revision=? AND f.customer_id=s.customer_id AND f.currency=s.currency AND (f.owner_id=? OR ?='ADMIN')").all(saleId,id,revision,req.user.id,req.user.role);
+ for(const file of linkedFiles){const added=db.prepare('INSERT OR IGNORE INTO export_file_sales(file_id,sale_id) VALUES (?,?)').run(file.id,saleId);if(added.changes)audit(req.user.id,'EXPORT_ORDER_LINKED_FROM_QUOTE','export_file',Number(file.id),null,{saleId,quoteId:id,revision,company:currentCompany()},req.ip,req.correlationId);}
  audit(req.user.id,'QUOTE_CONVERTED','quote',id,null,{company:currentCompany(),revision,saleId,...details},req.ip,req.correlationId);
  audit(req.user.id,'SALE_FROM_QUOTE','sale',saleId,null,{quoteId:id,revision,...details},req.ip,req.correlationId);
 }
@@ -60,7 +62,12 @@ export function registerQuotes(app:Express){
   const buyer=db.prepare('SELECT id,name,code,address,city,country,tax_number taxNumber,email,phone FROM customers WHERE id=? AND active=1 AND is_test=0 AND is_foreign=1').get(input.customerId);if(!buyer)return res.status(400).json({message:'Aktif bir yurt dışı alıcı seçin.'});
   if(req.user.responsibilityScope==='SPARE_PART'&&input.orderKind!=='SPARE_PART')return res.status(403).json({message:'Yalnızca yedek parça teklifi hazırlayabilirsiniz.'});
   try{
-   const items=input.items.map(i=>{const p=db.prepare('SELECT id,code,name,unit,manufacturer_model model,part_category partCategory FROM products WHERE id=? AND active=1').get(i.productId);if(!p||(input.orderKind==='MACHINE')!==(p.partCategory==='MACHINE'))throw new Error('Ürün veya sipariş türü geçersiz.');return {...p,...i,technical:technicalOf(i.productId),photos:photosOf(i.productId)};});
+   const oldPhotoSnapshot=id?db.prepare("SELECT r.payload_json FROM quote_revisions r JOIN quotes q ON q.id=r.quote_id WHERE q.id=? AND q.company=current_company() AND r.revision=q.current_revision AND (q.owner_id=? OR ?='ADMIN')").get(id,req.user.id,req.user.role):null;
+   const priorItems=oldPhotoSnapshot?(JSON.parse(String(oldPhotoSnapshot.payload_json)) as {items:{productId:number;photos?:import('../src/exportTypes.ts').ProductPhoto[]}[]}).items:[];
+   const items=input.items.map(i=>{const p=db.prepare('SELECT id,code,name,unit,manufacturer_model model,part_category partCategory FROM products WHERE id=? AND active=1').get(i.productId);if(!p||(input.orderKind==='MACHINE')!==(p.partCategory==='MACHINE'))throw new Error('Ürün veya sipariş türü geçersiz.');const available=photosOf(i.productId);let photos=available;
+ if(i.photoId===null)photos=[];
+ else if(i.photoId!==undefined){const chosen=available.find(photo=>photo.id===i.photoId)||priorItems.find(item=>item.productId===i.productId)?.photos?.find(photo=>photo.id===i.photoId);if(!chosen)throw new Error('Seçilen görsel bu ürünün aktif görsellerinde yok. Görsel seçimini yenileyin.');photos=[chosen];}
+ return {...p,...i,technical:technicalOf(i.productId),photos};});
    const amount=items.reduce((sum,i)=>sum+(i.quantity===null?0:i.quantity*i.unitPrice),0);if(!Number.isFinite(amount)||amount>1e12||amount*input.exchangeRate>1e12)throw new Error('Teklif tutarı işlem sınırını aşıyor. Miktar, fiyat ve kuru kontrol edin.');
    const result=transaction(()=>{
     const old=id?db.prepare('SELECT * FROM quotes WHERE id=? AND company=current_company()').get(id):null;
@@ -71,7 +78,7 @@ export function registerQuotes(app:Express){
     const quoteId=id||Number(db.prepare('INSERT INTO quotes(company,customer_id,order_kind,owner_id) VALUES (current_company(),?,?,?)').run(input.customerId,input.orderKind,req.user.id).lastInsertRowid),revision=old?Number(old.current_revision)+1:1;
     const number=old?.number||`TKL-${currentCompany()}-${businessToday().slice(0,4)}-${String(quoteId).padStart(6,'0')}`;
     const firm=exportProfile().data;
-    const issuer={name:companies[currentCompany()].name,legalName:firm.legalName||companies[currentCompany()].name,address:firm.address,tax:firm.tax,confirmed:firm.confirmed};
+    const issuer={name:companies[currentCompany()].name,legalName:firm.legalName||companies[currentCompany()].name,address:firm.address,tax:firm.tax,mersis:firm.mersis,registry:firm.registry,confirmed:firm.confirmed};
     const payload={...input,items,buyer,issuer,company:currentCompany(),quoteDate:businessToday(),preparedBy:req.user.name};
     db.prepare('INSERT INTO quote_revisions(quote_id,revision,payload_json,created_by) VALUES (?,?,?,?)').run(quoteId,revision,JSON.stringify(payload),req.user.id);
     db.prepare("UPDATE quotes SET number=?,current_revision=?,status='DRAFT',order_kind=? WHERE id=?").run(number,revision,input.orderKind,quoteId);

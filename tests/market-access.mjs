@@ -9,6 +9,11 @@ try{
  const local=await call('/customers','POST',{name:'Region Local Company',isForeign:false},root,201);const overseas=await call('/customers','POST',{name:'Region Foreign Company',isForeign:true,country:'Kosova'},root,201);
  const product=(await call('/products')).find(p=>p.partCategory==='MACHINE'&&!p.exportConfigOnly);
  const base={formName:'Market fixture',orderKind:'MACHINE',paymentMethod:'TERM',paymentTermDays:30,downPayment:0,shortfallPolicy:'OPEN_ACCOUNT',approvalAssigneeId:zafer,items:[{productId:product.id,quantity:1,unitPrice:2000,vatRate:10}]};
+ const {marketPathAllowed,foreignProductToolsAllowed}=await import('../src/marketAccess.ts');
+ assert.equal(marketPathAllowed({marketAccess:'DOMESTIC'},'/urunler?market=FOREIGN'),false);assert.equal(marketPathAllowed({marketAccess:'DOMESTIC'},`/urunler/${product.id}`),true,'Basic product/report links stay available');
+ assert.equal(foreignProductToolsAllowed({marketAccess:'ALL'},'?market=DOMESTIC'),false);assert.equal(foreignProductToolsAllowed({marketAccess:'ALL'},'?market=FOREIGN'),true);assert.equal(foreignProductToolsAllowed({marketAccess:'DOMESTIC'},'?market=FOREIGN'),false);
+ for(const u of [zafer,serkan]){await call(`/products/${product.id}/technical`,'GET',undefined,u,403);await call(`/products/${product.id}/technical`,'PUT',{},u,403);await call(`/products/${product.id}/photos/1`,'PUT',{primary:true},u,403);await call(`/products/${product.id}/detail`,'GET',undefined,u);}
+ await call(`/products/${product.id}/technical`,'GET',undefined,bulent);
  const localSale=await call('/sales','POST',{...base,customerId:local.id},root,201);const foreignSale=await call('/sales','POST',{...base,customerId:overseas.id},bulent,201);
  await call(`/sales/${localSale.id}/submit`,'POST',undefined,root);
  for(const u of [zafer,serkan]){

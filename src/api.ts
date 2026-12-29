@@ -20,8 +20,8 @@ async function request(path:string, options?:ChangeOptions):Promise<Response> {
   }
   const changeReason=await confirmChange(path,options);
   if(changeReason){const headers=new Headers(options?.headers);headers.set("x-change-reason",encodeURIComponent(changeReason));headers.set("x-change-confirmed","true");options={...options,headers:Object.fromEntries(headers.entries())};}
-  const {confirmationHandled:_handled,...fetchOptions}=options||{};
-  void _handled;
+  const {confirmationHandled:_handled,previewBefore:_previewBefore,...fetchOptions}=options||{};
+  void _handled;void _previewBefore;
   let response: Response
   try {
     response = await fetch(`${baseUrl}/api${path}`, {...fetchOptions, credentials:'include', headers:{'content-type':'application/json',...(options?.headers||{})}})

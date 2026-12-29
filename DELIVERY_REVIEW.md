@@ -268,3 +268,65 @@ Doğrulama: `tests/documentary-payments.mjs` B/L evrak tarihi ve bankaya ulaşma
 - Fazla pay onay incelemesi, gerekçeli denetim kaydı, revizyon geçmişi, sipariş formu, açık vade ve nakit/kart/havale tahsilat geçmişinde görünür. Mevcut fiziksel evrak/ödenmiş satırlar değiştirilmez. Eski kayıtların payı varsayımla geri dönük dağıtılmaz; yeni sütunların varsayılanları mevcut borç/alacak hareketlerini değiştirmez.
 - Test: tests/domestic-excess-payments.mjs. Gerçek üç çek örneği, onay öncesi/sonrası finansal değişmezlik, fiziksel teslim ve bankada tahsilde tek cari etki, çoklu nakit/kart/havale, onaysız fazlanın reddi, vade üstü tahsilat ve iptali, tam ödenmiş siparişte eski borç planı ve sonraki revizyon, kuruşlu kısmi ödeme/iptal, tekrar migration ve yabancı anahtar kontrolleri. Genel npm run verify başarılı; mevcut şirket/bölge/yetki, rapor, onay, yurt dışı ve evrak testleri de geçti.
 - Canlıya yayınlama veya yerel test verisini canlıya taşıma yapılmadı.
+
+
+### 28 Aralık — gönderilen proforma görünümüne dönüş
+
+- Proforma çıktısı kullanıcı tarafından verilen EVRO STIL DOO / ÇELMAK ve AGRICORP / ÇELPA PDF örnekleriyle görsel karşılaştırılarak yeniden düzenlendi. İki örnek de A4 dikeydir. Yeni çıktı mavi başlık/tablo, firma logosu ve bilgi bloğu, Bill to / Contact Person, ürün tablosu, toplamlar ve altta şeritli ödeme/teslim/banka alanlarını kullanır. Genel kırmızı/yatay proforma görünümü kaldırıldı. Ticari fatura ve paketleme render akışı değiştirilmedi.
+- Her şirket için örnekteki üst logo kullanılır. Eski kaşe/imza aktarılmaz. ÇELPA PDF içindeki logonun renk dönüşümü doğru görüntüden alınarak doğrulandı. Yeni belgedeki firma, alıcı, ürün, fiyat, adres ve banka verileri kayıtlı payload’dan gelir; örneklerin eski ticari verileri sabit yazılmaz.
+- Miktarlar ve tutarlar örneklerdeki ondalık biçimine göre gösterilir. Bilinmeyen miktar için 1 veya sıfır toplam varsayılmaz. Görsel/HS/seri no tercihleri, uzun açıklamalar, çok sayıda ürün ve belgeye özel notlar korunur. Uygulamaya ait dosya/revizyon bilgileri müşteriye giden belge başlığına eklenmez.
+- Kayıtlı HTML sürümleri sessizce yeniden yazılmaz. Önceki şablondaki güncel proformada yetkili kullanıcıya Şablon görünümünü güncelle düğmesi sunulur. Ortak onay/gerekçe akışı ve sunucunun sürüm kontrolüyle aynı içerikten yeni taslak revizyon oluşur; eski ve kesinleşmiş sürüm korunur.
+- Testler: yeni proforma-template testi, belge API/sürüm/finansal değişmezlik testi, export-ui yetki ve eski şablon geçişi testi. Tarayıcıda iki şirket logosu, kaynak düzen, 100 ürün ve isteğe bağlı sütunlarda taşmama kontrol edildi. Lint ve derleme doğrulandı. Gerçek cari/sipariş/belge verileri test amacıyla kaydedilmedi; canlıya yayınlanmadı.
+
+### Export template and direct proforma review
+- All six CELMAK/CELPA proforma, commercial invoice and packing variants use the supplied portrait blue document style and company logos. Existing saved HTML remains immutable; explicit layout refresh creates a new revision.
+- Direct proforma dossiers need no quotation or order. Active catalog items are revalidated by the server; first manually entered price needs no source-price override. Commercial invoice and packing retain order/shipment validation. Documents never post finance.
+- Quote lines offer catalog default, chosen product photo or no photo, with a visible preview. Foreign-product photo IDs are rejected; previously selected archived images remain available on revision.
+- Actual package counts and total group weights remain separate; packing has no price columns. No local business database or test orders are deployed.
+
+### Supplied layouts and stale draft previews
+- Quotations now use the supplied Word layout: original CELMAK logo, matching CELPA logo, company/address/contact buyer block, picture/description/model/price rows, selected payment/delivery notes and company-specific legal footer.
+- Fixed the old-logo-less draft symptom: current unissued legacy drafts receive a read-only current-layout preview; immutable stored HTML is retained. Issuing that shown preview atomically adds an audited layout revision before issue, so the issued PDF cannot revert to the old layout. Issued/historical/cancelled snapshots remain unchanged.
+- Packing follows the original column structure, with actual shared packages recorded once in the group table and serials below the product list. No signature/stamp, bank account, old recipient or old amounts are copied from sample documents.
+- Added plain-language order attachment instructions and a separate nine-page user guide with exact button names, order/shipment examples, package/weight examples, revisions and PDF steps.
+
+### Packing bank field and weight review
+- Bank selector follows the document's show-bank option. Default packing no longer displays an irrelevant empty bank list; optional bank display and financial documents retain account validation and clear currency-specific setup guidance.
+- Packing preflight now reports product/group net inconsistencies, gross-under-net values, missing technical net weights, incorrect quantity allocation and missing group content, linking each issue to its editable section.
+- Packing output/live summary use actual package net totals, while separately retaining calculated product net values for consistency checks. Existing saved source values and issued snapshots are unchanged; the new packing layout marker refreshes current draft previews only.
+- Updated detailed guide to emphasize direct proforma without quote/order, optional bank use, and the exact 2 kg versus 132 kg test mismatch example.
+
+### Export process tracking and new-record company selection
+- Added explicit required CELMAK/CELPA selection to the new export form. Company-specific buyer/order requests and writes use that selection; no reliance on the hidden global selector. Quote/order source company stays locked. Direct proforma and existing-order starts are separate and clearly described as system records rather than computer file uploads.
+- Added process overview and Process tracking tab, next-step filter, per-record quote/proforma/order/commercial invoice/shipment/packing list states, exact current-draft links, read-only actions, and planned-versus-delivered distinction. Existing commercial/shipment preparation remains parallel; quote is optional.
+- Order detail now lists its source quote, related proforma/commercial/packing documents, shipments and tracking records, including historical documents after shipment. Exact source-quote/version related records can be discovered without matching merely by customer; restricted spare responsibility cannot see mixed export records.
+- Converting the exact source quote automatically adds the order to compatible same-company/customer/currency export records owned by the actor (or administrator), with audit, inside the existing transaction. No duplicate financial posting.
+- Existing customer databases, local test records, report routes and issued document snapshots remain untouched. Regression tests cover company/context isolation, automatic source linking, stale and cancelled states, and actual step navigation.
+
+### Easy product technical entry
+- Added Product cards / HS-kg menu and searchable main-product/spare-part directory, category and missing HS/net-kg filters, explicit reference unit weights and one-click technical shortcuts.
+- Product cards expose HS, net/gross kg, dimensions, unit, English name and photos using existing audited/permission-checked technical editing. Unsaved changes are guarded; photo actions cannot discard pending technical fields; save refreshes the displayed unit and success message.
+- Clarified that proforma can precede or follow the order and that preparing a shipment record is distinct from physical dispatch; packing is prepared once actual packages are known, before goods leave.
+
+### 29 Aralık — teslim öncesi ek kontrol
+
+- Süreç takibi, kesinleşmiş packing listlerin kapsadığı sevkiyatları ayrı izler. İlk gönderinin belgesi daha sonraki gönderiyi tamamlanmış saymaz. Yeni gönderide eksik packing list varsa sonraki adım yeniden paketlemeye yönlenir. İptal edilmiş sevkiyatlar kapsam dışıdır; taslak belge, kesinleşmiş belge yerine geçmez. Mevcut belge içerikleri/finans hareketleri değiştirilmez.
+- Sipariş ekleme ekranlarında yükleniyor/hata/gerçekten boş liste durumları ayrıldı. Liste hatalı veya yüklenirken ekleme düğmesi kapalı; devam eden eklemede seçimler korunur. Eski bağlantıda kaynak sipariş var ama şirket parametresi yoksa zorunlu şirket seçimi artık kilitlenmez.
+- Ürün teknik değişiklik onayında net/brüt kg, ölçüler ve HS kodunun önceki/yeni değerleri gösterilir. Önizleme verisi yalnızca onay ekranında kalır, API yazma isteğine gönderilmez. Denetim kaydı gerçek eski teknik değerleri güncellemeden önce alır. Ağırlık hatası kullanıcıya açıkça açıklanır; alan uzunluk/sayısal üst sınırları sunucuyla uyumludur. Görüntüleme yetkisinde düzenleme yapılamayacağı açıklanır.
+- Ek regresyonlar: çoklu/kısmi sevkiyat belge kapsamı, iptal/draft/read-only durumları, onay önizlemesinin HTTP isteğinden ayrılması, teknik denetim kaydı eski/yeni değerleri, eski bağlantıda şirket seçimi, yükleme hatasının boş liste gibi sunulmaması.
+- Kontroller ayrı geçici veritabanlarında çalışır. Canlı veritabanına erişilmedi, canlı cariler silinmedi ve yerel deneme siparişleri taşınmadı. Yerel tarayıcı oturumu giriş ekranında olduğundan, oturum gerektiren ekranların bu turdaki doğrulaması izole UI testleri ve API testleriyle yapıldı.
+
+- Belge hazırlama kartları, daha yeni kesinleşmiş bir belge olsa da önce tamamlanmamış taslağı açar; süreç göstergesiyle çelişmez. Süreç görünümünde yinelenen sonraki-adım metni/düğmesi kaldırıldı.
+
+- Aynı kapsam kontrolü commercial invoice için miktar bazında eklendi: kısmi ticari fatura veya sonradan eklenen siparişin faturalanmamış miktarı süreç takibinde görünür; belge sayısı tek başına tamamlandı sayılmaz.
+
+- Son doğrulama: npm run verify başarıyla tamamlandı (tip kontrolü, lint, tüm otomatik testler, üretim derlemesi ve derlenmiş katalog/görsel çalışma testi). Son değişikliklere ait export-ui, export-documents, export-journey ve değişiklik onayı regresyonları da geçti.
+
+### Tekliften siparişe geçişte gerekçe yönlendirmesi
+- Sipariş özetindeki gerekçe uyarısı, doğrudan ilgili kutuyu görünür hale getirip odaklayan düğmeye dönüştürüldü. Kapalı üst bölümler açılır; düğme formu göndermez. Gerekçe kutusu belirgin odak görünümü ve örnek açıklama içerir. Mevcut gerekçe zorunluluğu ve sipariş kaydı kuralları korunur.
+- Yönlendirmede iç içe kapalı bölümlerin açılması, alanın görünür olması ve klavye odağının aktarılması regresyon testiyle doğrulandı; teklif aktarım testleri ve tip kontrolü geçti.
+
+### Ürün teknik kartlarının yurt dışı kapsamı ve yeni kullanım rehberi
+- Teknik kart dizini yurt dışı kapsamına yönlenir; yurt içi kapsamda teknik düzenleme ve kısayollar gösterilmez. Menü adı Yurt dışı ürün kartları / HS-kg olarak ayrıldı. Yurt içi hesapların technical/photo düzenleme API erişimi engellenir. Ortak ürün kataloğu, ürünün temel detayları, sipariş ve bayi/model raporu bağlantıları korunur.
+- Yurt dışından ürün detayına geçişte bölge parametresi korunur; teklif/ihracat belgelerinin ürün bağlantıları doğru yurt dışı teknik karta açılır. Eski /urunler bağlantısı doğru kapsamla açılabilir.
+- Yeni 12 sayfalık rehber: ön hazırlık, fotoğraflı teklif, müşteri dönüşü/revizyon, gerekçe alanına yönlenme, teklifsiz proforma, otomatik/manuel bilgiler, mevcut sipariş ekleme, commercial invoice, kısmi sevkiyat, packing list, süreç takibi ve PDF/sürüm kullanımı. Kap ve kg örnekleri ile ilk adımdan teslim takibine kadar uygulamalı örnek içerir.

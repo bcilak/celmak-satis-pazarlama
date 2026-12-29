@@ -23,7 +23,7 @@ export function businessApiPath(path:string,search:string){
 }
 export function businessLink(path:string,search:string){
  if(!path.startsWith('/'))return path;
- const u=new URL(path,'http://local');const company=businessQuery(search).get('company');if(company&&!u.searchParams.has('company'))u.searchParams.set('company',company);if(!businessPage(u.pathname)&&u.pathname!=="/sevkiyatlar/yeni")return u.pathname+u.search+u.hash;
+ const u=new URL(path,'http://local');const company=businessQuery(search).get('company');if(company&&!u.searchParams.has('company'))u.searchParams.set('company',company);if(/^\/urunler(?:\/|$)/.test(u.pathname)){const market=businessQuery(search).get('market');if(market&&!u.searchParams.has('market'))u.searchParams.set('market',market);}if(!businessPage(u.pathname)&&u.pathname!=="/sevkiyatlar/yeni")return u.pathname+u.search+u.hash;
  for(const [k,v] of businessQuery(search))if(!u.searchParams.has(k))u.searchParams.set(k,v);
  if(u.pathname==='/yedek-parcalar')u.searchParams.set('orderKind','SPARE_PART');
  return u.pathname+u.search+u.hash;
