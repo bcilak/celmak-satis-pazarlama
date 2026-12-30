@@ -338,3 +338,12 @@ Doğrulama: `tests/documentary-payments.mjs` B/L evrak tarihi ve bankaya ulaşma
 - İzole regresyon: hesabın politika geçişi, parola/diğer yöneticilerin değişmezliği, oturum kapatma ve migration idempotansı, yerel parça satışı/tahsilatı/sevkiyatı, ana mamul ve ihracat API reddi. Yerelde sadece ilgili hesap güncellendi; cari bakiyeleri ve muhasebe hareketleri karşılaştırılarak korunduğu doğrulandı.
 
 - Büşra yetki değişikliği sonrası npm run verify tamamlandı: tip/lint, tüm testler, üretim derlemesi ve derlenmiş katalog çalışma kontrolü başarılı.
+
+### 30 Aralık — avansı sıfırlarken 0 değerinin boş sayılması
+- Üretim geri bildirimi: avans düzenlemede 0 yazılıp gerekçe alanına geçildiğinde ortak MoneyInput odak dışı biçimlendirmesi sıfırı boş metne çeviriyordu; required alan tarayıcı tarafından boş sayılıyordu. Sunucu zaten sıfır hedefi kabul ediyordu.
+- Sıfırın geçerli olduğu bakiye düzeltme alanlarına showZero eklendi: avans hedefi, mevcut devir/açılış düzeltmesi. Sıfır artık gerçek input değeri olarak kalır. Diğer tutarların varsayılan davranışı ve pozitif tutar zorunlulukları korunur. Gerekçe, işlem onayı, yetki ve eski bakiye kontrolü değişmez.
+- İzole API testi, Serkan benzeri yurt içi yöneticiyle 15.580.225 TL avansın sıfırlanmasını, tahsilat/sipariş kayıtlarının korunmasını, tek fark hareketi ve denetim kaydını, tekrar/stale işlemlerin reddini, avans olmayan borcun sıfırla kapatılamamasını ve sonraki eski dönem kaydını doğrular. Yeni miktar girişi sıfır olan gerçek para tahsilatı değildir.
+- Gerçek tarayıcıda yalnızca taklit API kullanan izole formda 0 yazma, odaktan çıkma, gerekçe yazma ve kaydetme doğrulandı: input value=0, validity.valueMissing=false ve sayısal amount=0 gönderimi. Canlı veya yerel müşteri bakiyesi değiştirilmedi.
+- Avans düzeltmesi mevcut eski dönem devir kaydını değiştirmez veya silmez; bunlar ayrı, izlenebilir kayıtlardır. Bu hata için sunucunun finansal işlem mantığı değiştirilmedi.
+
+- Son kontrol: npm run verify (tip, lint, tüm testler, üretim derlemesi ve üretim katalog çalışma kontrolü) başarılı. Düzeltme henüz canlıya yayımlanmadı.

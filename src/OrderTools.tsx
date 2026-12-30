@@ -51,9 +51,9 @@ const qty = (value: number) => new Intl.NumberFormat("tr-TR", { maximumFractionD
 
 const groupThousands = (digits: string) => digits.replace(/^0+(?=\d)/, "").replace(/\B(?=(\d{3})+(?!\d))/g, ".");
 
-/** 1250000.5 → "1.250.000,5" (en fazla 2 ondalık). Sıfır için boş döner ki yer tutucu görünsün. */
-function formatAmountText(value: number) {
-  if (!value) return "";
+/** 1250000.5 → "1.250.000,5" (en fazla 2 ondalık). Varsayılan sıfır görünümü boştur; bakiye sıfırlamada showZero ile gerçek 0 gösterilir. */
+function formatAmountText(value: number, showZero = false) {
+  if (!value) return value === 0 && showZero ? "0" : "";
   const [whole, fraction] = Math.abs(value).toFixed(2).split(".");
   const trimmed = fraction.replace(/0+$/, "");
   return groupThousands(whole) + (trimmed ? `,${trimmed}` : "");
@@ -67,6 +67,7 @@ export function MoneyInput({
   placeholder = "0,00",
   invalid,
   readOnly,
+  showZero = false,
 }: {
   value: number;
   onChange: (value: number) => void;
@@ -75,12 +76,14 @@ export function MoneyInput({
   placeholder?: string;
   invalid?: boolean;
   readOnly?: boolean;
+  /** Keep zero as a real input value in fields that explicitly allow resetting a balance. */
+  showZero?: boolean;
 }) {
   // Yazarken kullanıcının metni korunur; odak yokken metin her zaman değerden türetilir
   // (ör. "tutarları eşit dağıt" sonrası güncel tutar görünür).
   const [text, setText] = useState("");
   const [focused, setFocused] = useState(false);
-  const shown = focused ? text : formatAmountText(value);
+  const shown = focused ? text : formatAmountText(value, showZero);
   const handle = (event: ChangeEvent<HTMLInputElement>) => {
     const input = event.target;
     const raw = input.value;
@@ -116,7 +119,7 @@ export function MoneyInput({
         value={shown}
         onChange={handle}
         onFocus={() => {
-          setText(formatAmountText(value));
+          setText(formatAmountText(value, showZero));
           setFocused(true);
         }}
         onBlur={() => setFocused(false)}

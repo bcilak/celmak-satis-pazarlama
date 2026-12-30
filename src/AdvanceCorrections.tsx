@@ -86,7 +86,7 @@ export function AdvanceCorrections({ customerId, receipts, opening, canEdit, onS
             </select>
           </label>
         )}
-        <label className="field"><span>Doğru tutar ({r ? r.currency : opening?.currency})</span><MoneyInput currency={r ? r.currency : opening?.currency || "TRY"} value={form.amount} onChange={(amount) => setForm({ ...form, amount })} /></label>
+        <label className="field"><span>Doğru tutar ({r ? r.currency : opening?.currency})</span><MoneyInput showZero={!r} currency={r ? r.currency : opening?.currency || "TRY"} value={form.amount} onChange={(amount) => setForm({ ...form, amount })} /></label>
         {r && <label className="field"><span>Ödeme şekli</span><select value={form.method} onChange={(e) => setForm({ ...form, method: e.target.value })}><option value="BANK_TRANSFER">Havale / EFT</option><option value="CREDIT_CARD">Kredi kartı</option><option value="CASH">Nakit</option></select></label>}
         <label className="field"><span>{r ? "Ödeme tarihi" : "Düzeltme tarihi"}</span><input type="date" required max={today()} value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} /></label>
         {r && <label className="field"><span>Dekont / referans</span><input maxLength={100} value={form.reference} onChange={(e) => setForm({ ...form, reference: e.target.value })} /></label>}
